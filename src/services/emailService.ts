@@ -1,0 +1,276 @@
+// decide-api/src/services/emailService.ts
+// Sends transactional emails via Resend.
+// Handles price alerts and password resets with inline HTML templates.
+
+import { Resend } from 'resend'
+import { env } from '../config/env'
+import { TriggeredAlert } from '../types'
+
+const resend = new Resend(env.RESEND_API_KEY)
+
+const formatNaira = (amount: number): string =>
+  `\u20A6${amount.toLocaleString('en-NG')}`
+
+const formatStoreName = (store: string): string =>
+  store.charAt(0).toUpperCase() + store.slice(1)
+
+const stripTrailingSlash = (value: string): string => value.replace(/\/+$/, '')
+
+const isLocalHttpUrl = (value: string): boolean =>
+  /^https?:\/\/(localhost|127(?:\.\d+){0,2}\.\d+)(:\d+)?$/i.test(value.trim())
+
+const escapeHtml = (value: string): string =>
+  value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;')
+
+const getPasswordResetBaseUrl = (): string => {
+  if (env.PASSWORD_RESET_URL_BASE?.trim()) {
+    return stripTrailingSlash(env.PASSWORD_RESET_URL_BASE.trim())
+  }
+
+  if (isLocalHttpUrl(env.FRONTEND_URL)) {
+    // Local QA should use an HTTP handoff page that can open the native app from Gmail.
+    return `http://127.0.0.1:${env.PORT}/reset-password`
+  }
+
+  return `${stripTrailingSlash(env.FRONTEND_URL)}/reset-password`
+}
+
+const getPasswordResetUrl = (token: string): string => {
+  const base = getPasswordResetBaseUrl()
+  const separator = base.includes('?') ? '&' : '?'
+
+  return `${base}${separator}token=${encodeURIComponent(token)}`
+}
+
+const buildPriceAlertHtml = (alert: TriggeredAlert): string => {
+  const storeName = formatStoreName(alert.store)
+  const currentPrice = formatNaira(alert.current_price)
+  const targetPrice = formatNaira(alert.target_price)
+  const phoneUrl = `${env.FRONTEND_URL}/phones/${alert.phone_slug}`
+  const storeUrl = alert.store_url ?? phoneUrl
+  const manageUrl = `${env.FRONTEND_URL}/alerts`
+
+  return `
+    <!DOCTYPE html>
+    <html lang="en">
+    <head>
+      <meta charset="UTF-8">
+      <meta name="viewport" content="width=device-width, initial-scale=1.0">
+      <title>Price Drop Alert - ${escapeHtml(alert.phone_name)}</title>
+    </head>
+    <body style="margin:0;padding:0;background-color:#F5F0E8;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;">
+      <table width="100%" cellpadding="0" cellspacing="0" style="max-width:560px;margin:40px auto;">
+        <tr>
+          <td style="background-color:#0F0F0D;border-radius:12px 12px 0 0;padding:28px 32px;">
+            <p style="margin:0;font-size:22px;font-weight:800;color:#F2F0EB;letter-spacing:-0.02em;">
+              deci<span style="color:#FFBA08;">de</span>
+            </p>
+          </td>
+        </tr>
+        <tr>
+          <td style="background-color:#FFFFFF;padding:32px;">
+            <p style="margin:0 0 8px 0;font-size:12px;font-weight:700;letter-spacing:0.14em;text-transform:uppercase;color:#FFBA08;">
+              Price Drop Alert
+            </p>
+            <h1 style="margin:0 0 16px 0;font-size:24px;font-weight:800;color:#0F0F0D;line-height:1.2;letter-spacing:-0.02em;">
+              ${escapeHtml(alert.phone_name)} just dropped to ${currentPrice}
+            </h1>
+            <p style="margin:0 0 28px 0;font-size:15px;color:#6B6860;line-height:1.6;">
+              Good news - the price you were waiting for is here.
+              ${escapeHtml(storeName)} now has this phone at ${currentPrice},
+              which is at or below your target of ${targetPrice}.
+            </p>
+            <table width="100%" cellpadding="0" cellspacing="0" style="background-color:#F5F0E8;border-radius:8px;margin-bottom:28px;">
+              <tr>
+                <td style="padding:20px 24px;">
+                  <table width="100%" cellpadding="0" cellspacing="0">
+                    <tr>
+                      <td style="font-size:12px;font-weight:700;letter-spacing:0.1em;text-transform:uppercase;color:#9B9888;padding-bottom:4px;">Your target price</td>
+                      <td style="font-size:12px;font-weight:700;letter-spacing:0.1em;text-transform:uppercase;color:#9B9888;padding-bottom:4px;text-align:right;">Current price on ${escapeHtml(storeName)}</td>
+                    </tr>
+                    <tr>
+                      <td style="font-size:22px;font-weight:800;color:#0F0F0D;">${targetPrice}</td>
+                      <td style="font-size:22px;font-weight:800;color:#FFBA08;text-align:right;">${currentPrice}</td>
+                    </tr>
+                  </table>
+                </td>
+              </tr>
+            </table>
+            <a href="${escapeHtml(storeUrl)}" style="display:block;background-color:#0F0F0D;color:#FFFFFF;text-decoration:none;text-align:center;font-size:15px;font-weight:800;padding:16px 24px;border-radius:8px;margin-bottom:16px;letter-spacing:0.01em;">
+              Buy on ${escapeHtml(storeName)} ->
+            </a>
+            <a href="${escapeHtml(phoneUrl)}" style="display:block;text-align:center;font-size:13px;color:#9B9888;text-decoration:none;margin-bottom:28px;">
+              View full specs and other stores on Decide
+            </a>
+            <hr style="border:none;border-top:1px solid #EDE6D6;margin:0 0 20px 0;">
+            <p style="margin:0;font-size:12px;color:#9B9888;line-height:1.6;">
+              You set this alert on Decide. Prices can change quickly -
+              we recommend buying soon if you are ready.
+              <a href="${escapeHtml(manageUrl)}" style="color:#9B9888;">Manage your alerts</a>
+            </p>
+          </td>
+        </tr>
+        <tr>
+          <td style="background-color:#EDE6D6;border-radius:0 0 12px 12px;padding:16px 32px;text-align:center;">
+            <p style="margin:0;font-size:11px;color:#9B9888;">Decide · Nigeria's smartest phone advisor</p>
+          </td>
+        </tr>
+      </table>
+    </body>
+    </html>
+  `
+}
+
+const buildPriceAlertText = (alert: TriggeredAlert): string => {
+  const storeName = formatStoreName(alert.store)
+  const currentPrice = formatNaira(alert.current_price)
+  const targetPrice = formatNaira(alert.target_price)
+  const phoneUrl = `${env.FRONTEND_URL}/phones/${alert.phone_slug}`
+  const storeUrl = alert.store_url ?? phoneUrl
+
+  return `
+Price Drop Alert - Decide
+
+${alert.phone_name} is now ${currentPrice} on ${storeName}.
+
+Your target price: ${targetPrice}
+Current price: ${currentPrice}
+Store: ${storeName}
+
+Buy now: ${storeUrl}
+View on Decide: ${phoneUrl}
+
+Manage your alerts: ${env.FRONTEND_URL}/alerts
+
+You set this alert on Decide - Nigeria's smartest phone advisor.
+  `.trim()
+}
+
+const buildPasswordResetHtml = (name: string, token: string): string => {
+  const resetUrl = getPasswordResetUrl(token)
+  const firstName = name.split(' ')[0] || 'there'
+
+  return `
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Reset your password - Decide</title>
+</head>
+<body style="margin:0;padding:24px 16px;background:#F8FAFC;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;color:#0F172A;">
+  <table width="100%" cellpadding="0" cellspacing="0" style="max-width:560px;margin:0 auto;">
+    <tr>
+      <td style="padding:0 0 16px 0;">
+        <p style="margin:0;font-size:28px;font-weight:800;color:#0F172A;letter-spacing:-0.03em;">
+          deci<span style="color:#14B8A6;">de</span>
+        </p>
+      </td>
+    </tr>
+    <tr>
+      <td style="background:#FFFFFF;border:1px solid #E2E8F0;border-radius:24px;padding:32px;">
+        <p style="margin:0 0 10px;font-size:12px;font-weight:800;letter-spacing:0.14em;text-transform:uppercase;color:#0D9488;">Password Reset</p>
+        <h1 style="margin:0 0 14px;font-size:28px;font-weight:800;color:#0F172A;line-height:1.2;letter-spacing:-0.03em;">
+          Hi ${escapeHtml(firstName)}, reset your password
+        </h1>
+        <p style="margin:0 0 18px;font-size:15px;color:#334155;line-height:1.7;">
+          We received a request to reset the password for your Decide account.
+          Open the button below to continue in Decide and choose a new password.
+        </p>
+        <table width="100%" cellpadding="0" cellspacing="0" style="background:#ECFEFF;border:1px solid #99F6E4;border-radius:16px;margin:0 0 24px 0;">
+          <tr>
+            <td style="padding:18px 20px;">
+              <p style="margin:0 0 6px 0;font-size:13px;font-weight:800;color:#0D9488;">Security note</p>
+              <p style="margin:0;font-size:13px;line-height:1.6;color:#334155;">
+                This reset link expires in 1 hour and should only be used on a device you trust.
+              </p>
+            </td>
+          </tr>
+        </table>
+        <a href="${escapeHtml(resetUrl)}" style="display:block;background:#14B8A6;color:#FFFFFF;text-decoration:none;text-align:center;font-size:16px;font-weight:800;padding:16px 24px;border-radius:14px;margin-bottom:16px;">
+          Open reset screen
+        </a>
+        <p style="margin:0 0 24px 0;font-size:13px;color:#475569;line-height:1.6;">
+          If the button does not open Decide, copy and open this link in your phone browser:<br>
+          <a href="${escapeHtml(resetUrl)}" style="color:#0D9488;text-decoration:none;word-break:break-all;">${escapeHtml(resetUrl)}</a>
+        </p>
+        <hr style="border:none;border-top:1px solid #E2E8F0;margin:0 0 18px;">
+        <p style="margin:0;font-size:12px;color:#64748B;line-height:1.7;">
+          If you did not request this, you can safely ignore this email and your password will stay the same.
+        </p>
+      </td>
+    </tr>
+    <tr>
+      <td style="padding:14px 4px 0 4px;text-align:center;">
+        <p style="margin:0;font-size:11px;color:#94A3B8;">Decide · Nigeria's smartest phone advisor</p>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>
+  `.trim()
+}
+
+const buildPasswordResetText = (name: string, token: string): string => {
+  const resetUrl = getPasswordResetUrl(token)
+  const firstName = name.split(' ')[0] || 'there'
+
+  return `
+Password Reset - Decide
+
+Hi ${firstName},
+
+Open this link to reset your Decide password: ${resetUrl}
+
+This link expires in 1 hour.
+
+If the button in the email does not open the app, paste this link into your phone browser.
+
+If you did not request this, you can safely ignore this email and your password will stay the same.
+
+- Decide · Nigeria's smartest phone advisor
+  `.trim()
+}
+
+export const emailService = {
+  sendPriceAlert: async (alert: TriggeredAlert): Promise<void> => {
+    const { error } = await resend.emails.send({
+      from: env.EMAIL_FROM,
+      to: alert.email,
+      subject: `Price Drop: ${alert.phone_name} is now ${formatNaira(alert.current_price)} on ${formatStoreName(alert.store)}`,
+      html: buildPriceAlertHtml(alert),
+      text: buildPriceAlertText(alert),
+    })
+
+    if (error) {
+      throw new Error(`Resend failed to send alert ${alert.alert_id}: ${error.message}`)
+    }
+  },
+
+  sendPasswordReset: async ({
+    to,
+    name,
+    token,
+  }: {
+    to: string
+    name: string
+    token: string
+  }): Promise<void> => {
+    const { error } = await resend.emails.send({
+      from: env.EMAIL_FROM,
+      to,
+      subject: 'Reset your Decide password',
+      html: buildPasswordResetHtml(name, token),
+      text: buildPasswordResetText(name, token),
+    })
+
+    if (error) {
+      throw new Error(`Resend failed to send password reset to ${to}: ${error.message}`)
+    }
+  },
+}
