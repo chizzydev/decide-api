@@ -1,7 +1,11 @@
 // decide-api/src/jobs/priceSync.ts
 
 import pool from '../config/db'
-import { scrapingService } from '../services/scrapingService'
+import {
+  scrapingService,
+  type ScrapedPrice,
+  type StoreHtmlFetcher,
+} from '../services/scrapingService'
 
 const STORES: Array<'jumia' | 'slot'> = ['jumia', 'slot']
 
@@ -567,6 +571,22 @@ export interface ScopedPriceSyncItem {
   errors: number
 }
 
+export interface BrowserJumiaPriceSyncSummary {
+  processedPhones: number
+  success: number
+  skipped: number
+  errors: number
+  items: BrowserJumiaPriceSyncItem[]
+}
+
+export interface BrowserJumiaPriceSyncItem {
+  phoneId: number
+  phoneName: string
+  status: 'updated' | 'skipped' | 'failed'
+  price_ngn?: number
+  reason?: string
+}
+
 export const runPriceSyncForPhones = async (
   phones: Array<{ id: number; name: string }>
 ): Promise<ScopedPriceSyncSummary> => {
@@ -639,6 +659,126 @@ export const runPriceSyncForPhones = async (
     success,
     invalidated,
     notFound,
+    errors,
+    items,
+  }
+}
+
+const saveBrowserJumiaPrice = async (
+  phone_id: number,
+  result: ScrapedPrice
+): Promise<{ status: 'updated' | 'skipped' | 'failed'; reason?: string }> => {
+  const defaultVariantId = await getDefaultVariantId(phone_id)
+
+  if (!defaultVariantId) {
+    return { status: 'failed', reason: 'missing default variant' }
+  }
+
+  const variant_id = await ensureVariantIdForPrice(phone_id, defaultVariantId, result)
+
+  if (!isSanePrice(result.price_ngn)) {
+    return { status: 'failed', reason: `suspicious price ${result.price_ngn}` }
+  }
+
+  if (!hasTrustedSourceUrl(result.url)) {
+    return { status: 'failed', reason: 'missing source URL' }
+  }
+
+  const previous = await getPreviousValidPrice(phone_id, variant_id, 'jumia')
+  const otherStorePrice = await getOtherStoreValidPrice(phone_id, variant_id, 'jumia')
+
+  if (violatesPreviousPriceGuard(result.price_ngn, previous?.price_ngn ?? null)) {
+    return {
+      status: 'failed',
+      reason: `large same-store movement from ${previous?.price_ngn ?? 'none'} to ${result.price_ngn}`,
+    }
+  }
+
+  if (violatesCrossStoreGuard(result.price_ngn, otherStorePrice)) {
+    return {
+      status: 'failed',
+      reason: `cross-store mismatch against ${otherStorePrice ?? 'none'}`,
+    }
+  }
+
+  await upsertPrice(phone_id, variant_id, 'jumia', result.price_ngn, result.url, result.in_stock)
+  await invalidateSiblingVariantPrices(phone_id, variant_id, 'jumia', 'variant_superseded')
+
+  return { status: 'updated' }
+}
+
+export const runBrowserJumiaPriceSyncForPhones = async (
+  phones: Array<{ id: number; name: string }>,
+  htmlFetcher: StoreHtmlFetcher,
+  delayMs = 2500
+): Promise<BrowserJumiaPriceSyncSummary> => {
+  let success = 0
+  let skipped = 0
+  let errors = 0
+  const items: BrowserJumiaPriceSyncItem[] = []
+
+  for (const phone of phones) {
+    try {
+      const result = await scrapingService.fetchJumiaPriceWithHtmlFetcher(phone.id, htmlFetcher)
+
+      if (!result) {
+        skipped += 1
+        items.push({
+          phoneId: phone.id,
+          phoneName: phone.name,
+          status: 'skipped',
+          reason: 'no strong Jumia listing found',
+        })
+      } else {
+        const saveResult = await saveBrowserJumiaPrice(phone.id, result)
+
+        if (saveResult.status === 'updated') {
+          success += 1
+          items.push({
+            phoneId: phone.id,
+            phoneName: phone.name,
+            status: 'updated',
+            price_ngn: result.price_ngn,
+          })
+          console.log(
+            `[jumia-browser-price-sync] ${phone.name}: saved ₦${result.price_ngn.toLocaleString()}`
+          )
+        } else {
+          errors += 1
+          items.push({
+            phoneId: phone.id,
+            phoneName: phone.name,
+            status: 'failed',
+            price_ngn: result.price_ngn,
+            reason: saveResult.reason,
+          })
+          console.warn(
+            `[jumia-browser-price-sync] ${phone.name}: ${saveResult.reason ?? 'failed'}`
+          )
+        }
+      }
+    } catch (error) {
+      errors += 1
+      items.push({
+        phoneId: phone.id,
+        phoneName: phone.name,
+        status: 'failed',
+        reason: error instanceof Error ? error.message : 'unknown error',
+      })
+      console.warn(
+        `[jumia-browser-price-sync] ${phone.name}: ${
+          error instanceof Error ? error.message : 'unknown error'
+        }`
+      )
+    }
+
+    await new Promise((resolve) => setTimeout(resolve, delayMs))
+  }
+
+  return {
+    processedPhones: phones.length,
+    success,
+    skipped,
     errors,
     items,
   }

@@ -23,7 +23,7 @@ import {
 
 // ── Types ──────────────────────────────────────────────────────────────────
 
-interface ScrapedPrice {
+export interface ScrapedPrice {
   price_ngn: number
   url: string | null
   in_stock: boolean
@@ -35,6 +35,11 @@ interface ScrapedPrice {
 }
 
 type StoreName = 'jumia' | 'slot'
+
+export type StoreHtmlFetcher = (url: string) => Promise<{
+  html: string
+  finalUrl?: string
+}>
 
 type PageValidationResult = {
   ok: boolean
@@ -873,7 +878,8 @@ const chooseBestValidatedCandidate = (
 const finalizeCandidates = async (
   expectedPhoneName: string,
   store: StoreName,
-  candidates: Candidate[]
+  candidates: Candidate[],
+  htmlFetcher?: StoreHtmlFetcher
 ): Promise<ValidatedCandidate | null> => {
   const shortlisted = [...candidates]
     .sort((a, b) => b.cardScore - a.cardScore)
@@ -882,11 +888,9 @@ const finalizeCandidates = async (
   const validated: ValidatedCandidate[] = []
 
   for (const candidate of shortlisted) {
-    const pageValidation = await validateProductPage(
-      candidate.url,
-      store,
-      expectedPhoneName
-    )
+    const pageValidation = htmlFetcher
+      ? await validateProductPageWithHtmlFetcher(candidate.url, store, expectedPhoneName, htmlFetcher)
+      : await validateProductPage(candidate.url, store, expectedPhoneName)
 
     if (!pageValidation.ok) {
       console.warn(
@@ -917,6 +921,92 @@ export const initSlotSession = async (): Promise<void> => {}
 export const closeSlotSession = async (): Promise<void> => {}
 
 // ── Jumia ──────────────────────────────────────────────────────────────────
+
+const parseJumiaSearchHtml = async (
+  phone_name: string,
+  html: string,
+  htmlFetcher?: StoreHtmlFetcher
+): Promise<ScrapedPrice | null> => {
+  const priceFloor = getPriceFloor(phone_name)
+  const $ = cheerio.load(html)
+  const cards = $('article.prd')
+
+  console.log(
+    `[scrapingService] Jumia: ${cards.length} cards for "${phone_name}" (floor â‚¦${priceFloor.toLocaleString()})`
+  )
+
+  const candidates: Candidate[] = []
+
+  cards.each((_, el) => {
+    const card = $(el)
+
+    const productName =
+      card.find('h3.name').text().trim() ||
+      card.find('.name').text().trim() ||
+      card.find('img').first().attr('alt')?.trim() ||
+      ''
+
+    const rawPrice = card.find('.prc').first().text().trim()
+    const price_ngn = parseNairaPrice(rawPrice)
+
+    if (!rawPrice || !price_ngn) return
+
+    if (price_ngn < priceFloor) {
+      console.log(
+        `[scrapingService] Jumia: skip "${productName}" â‚¦${price_ngn.toLocaleString()} < floor`
+      )
+      return
+    }
+
+    const relativeUrl = card.find('a.core').attr('href') ?? null
+    const productUrl = toAbsoluteJumiaUrl(relativeUrl)
+    if (!productUrl) return
+
+    const cardValidation = validateCandidateBeforePageFetch(
+      'jumia',
+      phone_name,
+      productName,
+      productUrl
+    )
+
+    if (!cardValidation.ok) {
+      console.log(`[scrapingService] Jumia: skip "${productName}" â€” ${cardValidation.reason}`)
+      return
+    }
+
+    candidates.push({
+      store: 'jumia',
+      productName,
+      price_ngn,
+      url: productUrl,
+      in_stock: card.find('.out').length === 0,
+      cardScore: cardValidation.nameScore ?? scoreNameMatch(phone_name, productName),
+    })
+  })
+
+  const best = await finalizeCandidates(phone_name, 'jumia', candidates, htmlFetcher)
+
+  if (!best) {
+    console.warn(`[scrapingService] Jumia: no valid match for "${phone_name}"`)
+    return null
+  }
+
+  console.log(
+    `[scrapingService] Jumia: âœ… "${best.productName}" â†’ â‚¦${best.price_ngn.toLocaleString()} (score ${best.totalScore})`
+  )
+
+  const parsedVariant = extractVariantNumbers(best.productName)
+
+  return {
+    price_ngn: best.price_ngn,
+    url: best.url,
+    in_stock: best.in_stock,
+    product_name: best.productName,
+    variant_label: formatVariantLabel(parsedVariant.storage_gb, parsedVariant.ram_gb),
+    variant_ram_gb: parsedVariant.ram_gb,
+    variant_storage_gb: parsedVariant.storage_gb,
+  }
+}
 
 const fetchFromJumia = async (phone_name: string): Promise<ScrapedPrice | null> => {
   const searchTerm = encodeURIComponent(phone_name)
@@ -1023,6 +1113,127 @@ const fetchFromJumia = async (phone_name: string): Promise<ScrapedPrice | null> 
       )
     }
     return null
+  }
+}
+
+const validateProductPageWithHtmlFetcher = async (
+  url: string,
+  store: StoreName,
+  phoneName: string,
+  htmlFetcher: StoreHtmlFetcher
+): Promise<PageValidationResult> => {
+  try {
+    const fetched = await htmlFetcher(url)
+    const finalUrl = fetched.finalUrl ?? url
+    const pageNames = extractPageNames(fetched.html)
+
+    if (isLikelyListingUrl(finalUrl, store)) {
+      return { ok: false, finalUrl, pageNames, reason: 'redirected to listing' }
+    }
+
+    if (store === 'jumia') {
+      const pageName = pageNames[0] ?? ''
+
+      if (isGenericJumiaListingTitle(pageName)) {
+        return { ok: false, finalUrl, pageNames, reason: 'generic jumia listing page' }
+      }
+
+      if (pageNames.length === 0) {
+        return { ok: false, finalUrl, pageNames, reason: 'missing page title/name' }
+      }
+    }
+
+    const scoredNames = pageNames
+      .map((name) => ({
+        name,
+        score: scoreNameMatch(phoneName, name),
+        exactPhrase: includesPhrase(normalizeText(name), normalizeText(phoneName)),
+        canonicalKey: buildCanonicalModelKey(name),
+      }))
+      .sort((a, b) => {
+        if (b.score !== a.score) return b.score - a.score
+        if (a.exactPhrase !== b.exactPhrase) return a.exactPhrase ? -1 : 1
+        return a.name.length - b.name.length
+      })
+
+    const bestPage = scoredNames[0]
+
+    if (!bestPage) {
+      return { ok: false, finalUrl, pageNames, reason: 'missing page identity signals' }
+    }
+
+    const normalizedBest = normalizeText(bestPage.name)
+    const slotSlugText =
+      store === 'slot'
+        ? finalUrl
+            .replace(/^https?:\/\/[^/]+\//i, '')
+            .replace(/[-_/]+/g, ' ')
+            .trim()
+        : ''
+    const slotSlugScore = slotSlugText ? scoreNameMatch(phoneName, slotSlugText) : -100
+
+    if (store === 'slot' && normalizedBest.startsWith(SLOT_GENERIC_PAGE_PREFIX)) {
+      if (slotSlugScore < 70) {
+        return {
+          ok: false,
+          finalUrl,
+          pageNames,
+          reason: `slot page remained generic and slug was weak: "${slotSlugText}"`,
+        }
+      }
+
+      return {
+        ok: true,
+        finalUrl,
+        pageNames: [slotSlugText, ...pageNames],
+        pageScore: slotSlugScore,
+      }
+    }
+
+    if (isAccessoryFirstListing(phoneName, bestPage.name, finalUrl, bestPage.name)) {
+      return {
+        ok: false,
+        finalUrl,
+        pageNames,
+        reason: `accessory-first page title "${bestPage.name}"`,
+      }
+    }
+
+    if (
+      store === 'slot' &&
+      slotSlugScore >= MIN_PAGE_NAME_SCORE &&
+      slotSlugScore > (bestPage.score ?? -100)
+    ) {
+      return {
+        ok: true,
+        finalUrl,
+        pageNames: [slotSlugText, ...pageNames],
+        pageScore: slotSlugScore,
+      }
+    }
+
+    if ((bestPage.score ?? 0) < MIN_PAGE_NAME_SCORE) {
+      return {
+        ok: false,
+        finalUrl,
+        pageNames,
+        reason: `expected "${phoneName}" but page score was too weak for "${bestPage.name}" (${bestPage.score})`,
+      }
+    }
+
+    return {
+      ok: true,
+      finalUrl,
+      pageNames,
+      pageScore: bestPage.score,
+    }
+  } catch (err) {
+    return {
+      ok: false,
+      finalUrl: url,
+      pageNames: [],
+      reason: (err as Error).message,
+    }
   }
 }
 
@@ -1192,6 +1403,60 @@ export const scrapingService = {
       const rawResult = await (store === 'jumia'
         ? fetchFromJumia(searchTerm)
         : fetchFromSlot(searchTerm))
+
+      if (!rawResult) {
+        continue
+      }
+
+      const resolvedVariant = resolveVariantForListing(
+        variants,
+        [rawResult.product_name, rawResult.variant_label, searchTerm, phoneName]
+          .filter(Boolean)
+          .join(' ')
+      )
+
+      return {
+        ...rawResult,
+        variant_id: resolvedVariant?.id ?? null,
+        variant_label:
+          resolvedVariant?.label ??
+          rawResult.variant_label ??
+          formatVariantLabel(rawResult.variant_storage_gb ?? null, rawResult.variant_ram_gb ?? null),
+        variant_ram_gb: resolvedVariant?.ram_gb ?? rawResult.variant_ram_gb ?? null,
+        variant_storage_gb: resolvedVariant?.storage_gb ?? rawResult.variant_storage_gb ?? null,
+      }
+    }
+
+    return null
+  },
+
+  fetchJumiaPriceWithHtmlFetcher: async (
+    phone_id: number,
+    htmlFetcher: StoreHtmlFetcher
+  ): Promise<ScrapedPrice | null> => {
+    const phoneContext = await getPhoneContext(phone_id)
+
+    if (!phoneContext) {
+      console.warn(`[scrapingService] No phone found with id ${phone_id}`)
+      return null
+    }
+
+    const { phoneName, variants, priceSearchTerms } = phoneContext
+
+    console.log(`[scrapingService] Browser fetching "${phoneName}" on jumia`)
+
+    for (let index = 0; index < priceSearchTerms.length; index += 1) {
+      const searchTerm = priceSearchTerms[index]
+
+      if (index > 0) {
+        console.log(
+          `[scrapingService] jumia-browser: retrying "${phoneName}" with alias "${searchTerm}"`
+        )
+      }
+
+      const searchUrl = `https://www.jumia.com.ng/catalog/?q=${encodeURIComponent(searchTerm)}&c=1229`
+      const fetched = await htmlFetcher(searchUrl)
+      const rawResult = await parseJumiaSearchHtml(searchTerm, fetched.html, htmlFetcher)
 
       if (!rawResult) {
         continue

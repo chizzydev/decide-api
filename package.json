@@ -12,6 +12,7 @@
     "images:catalog:clean": "npx ts-node src/scripts/populateCleanCatalogImages.ts",
     "sync:marketplace:jiji": "npx ts-node src/scripts/syncJijiMarketplace.ts",
     "sync:marketplace:jiji:browser": "npx ts-node src/scripts/syncJijiMarketplaceBrowser.ts",
+    "sync:prices:jumia:browser": "npx ts-node src/scripts/syncJumiaBrowserPrices.ts",
     "load:test": "node scripts/load-test-public-routes.mjs",
     "repair:prices:variant-uniqueness": "npx ts-node src/scripts/repairPriceVariantUniqueness.ts",
     "test": "vitest run",
