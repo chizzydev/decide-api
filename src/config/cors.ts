@@ -4,10 +4,17 @@ import { env } from './env'
 
 const allowedOrigins: string[] = [
   env.FRONTEND_URL,
+  'https://decide-web-iota.vercel.app',
+  'https://decide.com.ng',
+  'https://www.decide.com.ng',
   'http://localhost:3000',
   'http://localhost:8081',
   'http://localhost:8082',
-  ]
+]
+
+const allowedOriginPatterns: RegExp[] = [
+  /^https:\/\/decide-web(?:-[a-z0-9-]+)?\.vercel\.app$/i,
+]
 
 export const corsOptions: CorsOptions = {
   origin: (
@@ -21,7 +28,10 @@ export const corsOptions: CorsOptions = {
       return
     }
 
-    if (allowedOrigins.includes(requestOrigin)) {
+    if (
+      allowedOrigins.includes(requestOrigin) ||
+      allowedOriginPatterns.some((pattern) => pattern.test(requestOrigin))
+    ) {
       callback(null, true)
       return
     }
@@ -29,6 +39,6 @@ export const corsOptions: CorsOptions = {
     callback(new Error(`CORS: Origin ${requestOrigin} is not allowed`))
   },
   credentials: true,
-  methods: ['GET', 'POST', 'PATCH', 'DELETE'],
+  methods: ['GET', 'POST', 'PATCH', 'DELETE', 'OPTIONS'],
   allowedHeaders: ['Content-Type', 'Authorization'],
 }
