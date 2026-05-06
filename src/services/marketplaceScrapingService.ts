@@ -72,6 +72,8 @@ interface MarketplaceCatalogSyncSummary {
   }>
 }
 
+type MarketplaceHtmlFetcher = (searchTerm: string) => Promise<string>
+
 const USER_AGENTS = [
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36',
   'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36',
@@ -622,8 +624,9 @@ const rankListingsForPhone = (
     .slice(0, MAX_JIJI_OFFERS_PER_PHONE)
 }
 
-const fetchJijiOffersForContext = async (
-  context: MarketplacePhoneContext
+const fetchJijiOffersForContextWithHtmlFetcher = async (
+  context: MarketplacePhoneContext,
+  htmlFetcher: MarketplaceHtmlFetcher
 ): Promise<MarketplaceOfferInput[]> => {
   const allListings: RawMarketplaceListing[] = []
   const searchTerms = getJijiSearchTerms(context).slice(0, 4)
@@ -632,7 +635,7 @@ const fetchJijiOffersForContext = async (
 
   for (const searchTerm of searchTerms) {
     try {
-      const html = await fetchJijiSearchHtml(searchTerm)
+      const html = await htmlFetcher(searchTerm)
       allListings.push(...extractJijiListings(html))
     } catch (error) {
       failedSearches++
@@ -652,6 +655,11 @@ const fetchJijiOffersForContext = async (
 
   return rankListingsForPhone(context, allListings)
 }
+
+const fetchJijiOffersForContext = async (
+  context: MarketplacePhoneContext
+): Promise<MarketplaceOfferInput[]> =>
+  fetchJijiOffersForContextWithHtmlFetcher(context, fetchJijiSearchHtml)
 
 export const marketplaceScrapingService = {
   fetchJijiOffersByPhoneId: async (phoneId: number): Promise<MarketplaceOfferInput[]> => {
@@ -722,6 +730,41 @@ export const marketplaceScrapingService = {
             : 'Failed to sync Jiji marketplace signals.',
       })
       throw error
+    }
+  },
+
+  syncJijiOffersForPhoneWithHtmlFetcher: async (
+    phoneId: number,
+    htmlFetcher: MarketplaceHtmlFetcher
+  ): Promise<MarketplaceSyncResult> => {
+    const context = await getPhoneContext(phoneId)
+    if (!context) {
+      throw new Error(`No active phone found for id ${phoneId}`)
+    }
+
+    const offers = await fetchJijiOffersForContextWithHtmlFetcher(context, htmlFetcher)
+    const saved = await marketplaceOfferQueries.replaceForPhoneSource(
+      context.id,
+      'jiji',
+      offers
+    )
+
+    auditLogger.info('marketplace.jiji_browser_sync_completed', {
+      phone_id: context.id,
+      phone_name: context.name,
+      source: 'jiji',
+      sync_status: 'success',
+      found_count: offers.length,
+      saved_count: saved.length,
+    })
+
+    return {
+      source: 'jiji',
+      phone_id: context.id,
+      phone_name: context.name,
+      searched_terms: getJijiSearchTerms(context),
+      found: offers.length,
+      saved,
     }
   },
 
