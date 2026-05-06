@@ -742,29 +742,45 @@ export const marketplaceScrapingService = {
       throw new Error(`No active phone found for id ${phoneId}`)
     }
 
-    const offers = await fetchJijiOffersForContextWithHtmlFetcher(context, htmlFetcher)
-    const saved = await marketplaceOfferQueries.replaceForPhoneSource(
-      context.id,
-      'jiji',
-      offers
-    )
+    try {
+      const offers = await fetchJijiOffersForContextWithHtmlFetcher(context, htmlFetcher)
+      const saved = await marketplaceOfferQueries.replaceForPhoneSource(
+        context.id,
+        'jiji',
+        offers
+      )
 
-    auditLogger.info('marketplace.jiji_browser_sync_completed', {
-      phone_id: context.id,
-      phone_name: context.name,
-      source: 'jiji',
-      sync_status: 'success',
-      found_count: offers.length,
-      saved_count: saved.length,
-    })
+      auditLogger.info('marketplace.jiji_browser_sync_completed', {
+        phone_id: context.id,
+        phone_name: context.name,
+        source: 'jiji',
+        sync_status: 'success',
+        found_count: offers.length,
+        saved_count: saved.length,
+      })
 
-    return {
-      source: 'jiji',
-      phone_id: context.id,
-      phone_name: context.name,
-      searched_terms: getJijiSearchTerms(context),
-      found: offers.length,
-      saved,
+      return {
+        source: 'jiji',
+        phone_id: context.id,
+        phone_name: context.name,
+        searched_terms: getJijiSearchTerms(context),
+        found: offers.length,
+        saved,
+      }
+    } catch (error) {
+      auditLogger.warn('marketplace.jiji_browser_sync_failed', {
+        phone_id: context.id,
+        phone_name: context.name,
+        source: 'jiji',
+        sync_status: 'error',
+        found_count: 0,
+        saved_count: 0,
+        reason:
+          error instanceof Error
+            ? error.message.slice(0, 240)
+            : 'Failed to sync Jiji marketplace signals with local browser ingestion.',
+      })
+      throw error
     }
   },
 

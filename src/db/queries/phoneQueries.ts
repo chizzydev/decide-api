@@ -1069,7 +1069,12 @@ export const phoneQueries = {
            ) AS status,
            COALESCE(NULLIF(ae.metadata->>'saved_count', '')::int, 0) AS saved_count
          FROM audit_events ae
-         WHERE ae.event IN ('marketplace.jiji_sync_completed', 'marketplace.jiji_sync_failed')
+         WHERE ae.event IN (
+           'marketplace.jiji_sync_completed',
+           'marketplace.jiji_sync_failed',
+           'marketplace.jiji_browser_sync_completed',
+           'marketplace.jiji_browser_sync_failed'
+         )
            AND ae.metadata->>'source' = 'jiji'
            AND NULLIF(ae.metadata->>'phone_id', '') IS NOT NULL
          ORDER BY

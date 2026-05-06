@@ -1,3 +1,4 @@
+import 'dotenv/config'
 import puppeteer, { Browser, Page } from 'puppeteer'
 import pool from '../config/db'
 import { phoneQueries } from '../db/queries/phoneQueries'
