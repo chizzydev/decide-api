@@ -126,6 +126,27 @@ const isTransportFailure = (error: unknown): boolean => {
 
 // ── Brand-aware price floors ───────────────────────────────────────────────
 
+const getHttpStatus = (error: unknown): number | null => {
+  const status = (error as { response?: { status?: unknown } })?.response?.status
+  return typeof status === 'number' ? status : null
+}
+
+const isStoreAccessFailure = (error: unknown): boolean => {
+  const status = getHttpStatus(error)
+
+  return (
+    isTransportFailure(error) ||
+    status === 400 ||
+    status === 401 ||
+    status === 403 ||
+    status === 408 ||
+    status === 409 ||
+    status === 425 ||
+    status === 429 ||
+    (typeof status === 'number' && status >= 500)
+  )
+}
+
 const BRAND_PRICE_FLOORS: Record<string, number> = {
   apple: 300_000,
   iphone: 300_000,
@@ -993,9 +1014,13 @@ const fetchFromJumia = async (phone_name: string): Promise<ScrapedPrice | null> 
     }
   } catch (err) {
     const message = (err as Error).message
+    const status = getHttpStatus(err)
     console.warn(`[scrapingService] Jumia failed for "${phone_name}":`, message)
-    if (isTransportFailure(err)) {
-      throw new StoreFetchError('jumia', message)
+    if (isStoreAccessFailure(err)) {
+      throw new StoreFetchError(
+        'jumia',
+        status ? `HTTP ${status}: ${message}` : message
+      )
     }
     return null
   }
@@ -1115,7 +1140,7 @@ const fetchFromSlot = async (phone_name: string): Promise<ScrapedPrice | null> =
     }
   } catch (err) {
     const message = (err as Error).message
-    const status = (err as any)?.response?.status
+    const status = getHttpStatus(err)
     const body = (err as any)?.response?.data
 
     if (status === 404) {
@@ -1125,8 +1150,11 @@ const fetchFromSlot = async (phone_name: string): Promise<ScrapedPrice | null> =
       console.warn(`[scrapingService] Slot 404 body:`, JSON.stringify(body))
     } else {
       console.warn(`[scrapingService] Slot failed for "${phone_name}": HTTP ${status ?? message}`)
-      if (isTransportFailure(err)) {
-        throw new StoreFetchError('slot', message)
+      if (isStoreAccessFailure(err)) {
+        throw new StoreFetchError(
+          'slot',
+          status ? `HTTP ${status}: ${message}` : message
+        )
       }
     }
 

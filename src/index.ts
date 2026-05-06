@@ -16,6 +16,10 @@ import { startJobs } from './jobs'
 
 const app: Express = express()
 
+// Railway terminates requests behind a proxy and forwards the real client IP.
+// express-rate-limit needs this before any limiter reads req.ip.
+app.set('trust proxy', 1)
+
 const escapeHtml = (value: string): string =>
   value
     .replace(/&/g, '&amp;')
