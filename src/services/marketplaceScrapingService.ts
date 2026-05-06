@@ -17,6 +17,7 @@ import {
   marketplaceOfferQueries,
 } from '../db/queries/marketplaceOfferQueries'
 import { auditLogger } from '../utils/auditLogger'
+import { isJijiBlockedHtml } from '../utils/jijiBlockDetection'
 
 interface PhoneVariantRow {
   id: number
@@ -90,6 +91,29 @@ const JIJI_BASE_URL = 'https://jiji.ng'
 const CATALOG_JIJI_SYNC_DELAY_MS = 1200
 
 const randomUA = () => USER_AGENTS[Math.floor(Math.random() * USER_AGENTS.length)]
+
+class JijiScraperBlockedError extends Error {
+  constructor(message = 'Jiji blocked the scraper with an anti-bot challenge.') {
+    super(message)
+    this.name = 'JijiScraperBlockedError'
+  }
+}
+
+const assertReadableJijiHtml = (html: string, searchTerm: string): void => {
+  if (isJijiBlockedHtml(html)) {
+    throw new JijiScraperBlockedError(
+      `Jiji anti-bot challenge returned for "${searchTerm}". Keeping existing marketplace offers.`
+    )
+  }
+}
+
+const isJijiScraperBlockedError = (error: unknown): boolean =>
+  error instanceof JijiScraperBlockedError
+
+const isJijiAccessBlockedError = (error: unknown): boolean =>
+  isJijiScraperBlockedError(error) ||
+  (axios.isAxiosError(error) &&
+    (error.response?.status === 403 || error.response?.status === 429))
 
 const MARKETPLACE_PRICE_FLOORS: Record<string, number> = {
   apple: 80_000,
@@ -528,15 +552,24 @@ const wait = (milliseconds: number): Promise<void> =>
 
 const fetchJijiSearchHtml = async (searchTerm: string): Promise<string> => {
   const url = `${JIJI_BASE_URL}/search?query=${encodeURIComponent(searchTerm)}`
-  const response = await httpClient.get<string>(url, {
-    headers: {
-      'User-Agent': randomUA(),
-      Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-      'Accept-Language': 'en-NG,en;q=0.9',
-    },
-  })
+  try {
+    const response = await httpClient.get<string>(url, {
+      headers: {
+        'User-Agent': randomUA(),
+        Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+        'Accept-Language': 'en-NG,en;q=0.9',
+      },
+    })
 
-  return response.data
+    assertReadableJijiHtml(response.data, searchTerm)
+    return response.data
+  } catch (error) {
+    if (axios.isAxiosError(error) && typeof error.response?.data === 'string') {
+      assertReadableJijiHtml(error.response.data, searchTerm)
+    }
+
+    throw error
+  }
 }
 
 const rankListingsForPhone = (
@@ -593,14 +626,28 @@ const fetchJijiOffersForContext = async (
   context: MarketplacePhoneContext
 ): Promise<MarketplaceOfferInput[]> => {
   const allListings: RawMarketplaceListing[] = []
+  const searchTerms = getJijiSearchTerms(context).slice(0, 4)
+  let failedSearches = 0
+  let firstError: unknown = null
 
-  for (const searchTerm of getJijiSearchTerms(context).slice(0, 4)) {
+  for (const searchTerm of searchTerms) {
     try {
       const html = await fetchJijiSearchHtml(searchTerm)
       allListings.push(...extractJijiListings(html))
     } catch (error) {
+      failedSearches++
+      firstError ??= error
+
+      if (isJijiAccessBlockedError(error)) {
+        throw error
+      }
+
       console.warn(`[marketplaceScrapingService] Jiji: failed search for "${searchTerm}"`, error)
     }
+  }
+
+  if (failedSearches === searchTerms.length && firstError) {
+    throw firstError
   }
 
   return rankListingsForPhone(context, allListings)

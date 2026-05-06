@@ -82,6 +82,10 @@ export const marketplaceOfferQueries = {
     source: MarketplaceSource,
     offers: MarketplaceOfferInput[]
   ): Promise<MarketplaceOfferRow[]> => {
+    if (offers.length === 0) {
+      return []
+    }
+
     const client = await pool.connect()
 
     try {
