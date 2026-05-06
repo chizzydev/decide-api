@@ -3,17 +3,25 @@ import { CurrentPrice } from './phone'
 export type PreferenceOsType = 'android' | 'ios' | 'any'
 export type PhoneOsType = 'android' | 'ios'
 
-export type BrandPreference =
-  | 'samsung'
-  | 'tecno'
-  | 'infinix'
-  | 'xiaomi'
-  | 'google'
-  | 'oneplus'
-  | 'itel'
-  | 'realme'
-  | 'apple'
-  | 'any'
+export const SUPPORTED_BRAND_PREFERENCES = [
+  'samsung',
+  'tecno',
+  'infinix',
+  'xiaomi',
+  'vivo',
+  'google',
+  'honor',
+  'huawei',
+  'oneplus',
+  'oppo',
+  'itel',
+  'realme',
+  'nokia',
+  'apple',
+  'any',
+] as const
+
+export type BrandPreference = string
 
 export type UsageType =
   | 'general'
@@ -44,8 +52,10 @@ export type RecommendationType = 'best_fit' | 'soft_fit' | 'best_available'
 export interface UserPreferences {
   os_type: PreferenceOsType
   brand_preference: BrandPreference
+  requested_brand_name?: string
   budget_max: number
   budget_min?: number
+  min_ram_gb?: number
   usage_type: UsageType
   priorities: PriorityWeights
   ranking_mode: RankingMode
@@ -91,6 +101,11 @@ export interface BudgetGapContext {
   cheapest_price_ngn: number
 }
 
+export interface BrandCatalogGapContext {
+  requested_brand: string
+  available_brands: string[]
+}
+
 export interface RecommendationMeta {
   constraint_mode: RecommendationConstraintMode
   confidence: RecommendationConfidence
@@ -101,5 +116,6 @@ export interface RecommendationResult {
   recommendations: ScoredPhone[]
   preferences: UserPreferences
   budget_gap?: BudgetGapContext
+  brand_catalog_gap?: BrandCatalogGapContext
   recommendation_meta: RecommendationMeta
 }

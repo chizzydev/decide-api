@@ -12,6 +12,14 @@ export const createAlertSchema = z.object({
     .int('phone_id must be an integer')
     .positive('phone_id must be a positive number'),
 
+  variant_id: z
+    .coerce.number({
+      invalid_type_error: 'variant_id must be a number',
+    })
+    .int('variant_id must be an integer')
+    .positive('variant_id must be a positive number')
+    .optional(),
+
   email: z
     .string({
       required_error: 'email is required',
@@ -21,23 +29,36 @@ export const createAlertSchema = z.object({
     .toLowerCase()
     .trim(),
 
-  // Target price in Naira — must be a realistic phone price
+  // Target price in Naira - must be a realistic phone price
   target_price: z
     .coerce.number({
       required_error: 'target_price is required',
       invalid_type_error: 'target_price must be a number',
     })
-    .int('target_price must be a whole number — no kobo')
-    .min(10000, 'target_price must be at least ₦10,000')
+    .int('target_price must be a whole number - no kobo')
+    .min(10000, 'target_price must be at least NGN 10,000')
     .max(10000000, 'target_price must be a realistic amount'),
 
-  // Optional — omit to alert on any store
+  // Optional - omit for trusted Jumia/Slot alerts; choose jiji for marketplace alerts.
   store: z
-    .enum(['jumia', 'konga', 'slot'], {
+    .enum(['jumia', 'slot', 'jiji'], {
       errorMap: () => ({
-        message: 'store must be one of: jumia, konga, slot',
+        message: 'store must be one of: jumia, slot, jiji',
       }),
     })
+    .optional(),
+
+  nearby_deals_enabled: z.coerce.boolean().optional(),
+
+  marketplace_alerts_enabled: z.coerce.boolean().optional(),
+
+  max_above_target_percent: z
+    .coerce.number({
+      invalid_type_error: 'max_above_target_percent must be a number',
+    })
+    .int('max_above_target_percent must be a whole number')
+    .min(0, 'max_above_target_percent cannot be below 0')
+    .max(25, 'max_above_target_percent cannot exceed 25')
     .optional(),
 })
 

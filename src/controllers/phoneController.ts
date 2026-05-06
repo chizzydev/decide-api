@@ -5,9 +5,12 @@
 
 import { Request, Response, NextFunction } from 'express'
 import { phoneService } from '../services/phoneService'
+import { marketplaceOfferQueries } from '../db/queries/marketplaceOfferQueries'
+import { marketplaceIntelligenceService } from '../services/marketplaceIntelligenceService'
 import { sendSuccess, sendError } from '../utils/apiResponse'
 import { asyncHandler } from '../utils/asyncHandler'
 import { PhoneFilters } from '../types'
+import { isNameMatch } from '../utils/phoneNameMatching'
 
 // GET /api/v1/phones
 // Accepts optional query params: os_type, brand_slug, min_price,
@@ -74,5 +77,48 @@ export const getPhoneBySlug = asyncHandler(
     }
 
     sendSuccess(res, phone)
+  }
+)
+
+// GET /api/v1/phones/:slug/marketplace-offers
+export const getMarketplaceOffersBySlug = asyncHandler(
+  async (req: Request, res: Response, _next: NextFunction): Promise<void> => {
+    const { slug } = req.params as { slug: string }
+
+    const phone = await phoneService.getPhoneBySlug(slug)
+
+    if (!phone) {
+      sendError(res, `Phone not found: ${slug}`, 404)
+      return
+    }
+
+    const offers = await marketplaceOfferQueries.findActiveByPhoneId(
+      phone.id,
+      'jiji',
+      50
+    )
+    const trustedPrices = phone.prices
+      .map((price) => price.price_ngn)
+      .filter((price) => Number.isFinite(price) && price > 0)
+    const trustedPriceNgn =
+      trustedPrices.length > 0 ? Math.min(...trustedPrices) : null
+    const matchingOffers = offers.filter((offer) =>
+      isNameMatch(phone.name, offer.listing_title)
+    )
+    const enrichedOffers = marketplaceIntelligenceService
+      .enrichOffers(matchingOffers, { trustedPriceNgn })
+      .slice(0, 3)
+
+    sendSuccess(res, {
+      phone_id: phone.id,
+      phone_name: phone.name,
+      source: 'jiji',
+      count: enrichedOffers.length,
+      offers: enrichedOffers,
+      note:
+        'Marketplace offers are buyer-intel signals only. They are not trusted current retail prices or automatic buy signals.',
+      safety_note:
+        'Use Jiji leads for street-price discovery, then verify seller, device, location, and handoff before paying.',
+    })
   }
 )

@@ -2,6 +2,7 @@
 
 import { alertQueries } from '../db/queries/alertQueries'
 import { phoneQueries } from '../db/queries/phoneQueries'
+import { alertPolicy } from '../config/alertPolicy'
 import { emailService } from './emailService'
 import { alertEntitlementService } from './alertEntitlementService'
 import {
@@ -28,7 +29,77 @@ export const alertService = {
       )
     }
 
+    if (input.variant_id) {
+      const phoneDetail = await phoneQueries.findBySlug(phone.slug)
+      const matchingVariant = phoneDetail?.variants?.find(
+        (variant) => variant.id === input.variant_id && variant.is_active
+      )
+
+      if (!matchingVariant) {
+        auditLogger.warn('alerts.create_rejected', {
+          user_id: input.user_id,
+          phone_id: input.phone_id,
+          variant_id: input.variant_id,
+          reason: 'variant_not_found_for_phone',
+        })
+        throw new AppError(
+          'That tracked configuration was not found for this phone.',
+          400
+        )
+      }
+    }
+
     const entitlement = await alertEntitlementService.getForUser(input.user_id)
+    const premiumEntitlement = alertPolicy.getEntitlement(alertPolicy.premiumPlan)
+    const requestedNearbyDeals = input.nearby_deals_enabled === true
+    const requestedMarketplaceAlerts =
+      input.marketplace_alerts_enabled === true || input.store === 'jiji'
+    const requestedAboveTargetPercent = input.max_above_target_percent ?? 0
+
+    if (
+      requestedMarketplaceAlerts &&
+      !entitlement.marketplace_alerts_enabled
+    ) {
+      auditLogger.warn('alerts.create_rejected', {
+        user_id: input.user_id,
+        phone_id: input.phone_id,
+        variant_id: input.variant_id ?? null,
+        reason: 'marketplace_alert_requires_premium',
+        plan: entitlement.plan,
+      })
+      throw new AppError(
+        `Jiji marketplace alerts are part of ${premiumEntitlement.label}. Free Launch keeps one trusted-store alert so email costs stay sustainable.`,
+        402
+      )
+    }
+
+    if (
+      requestedNearbyDeals &&
+      !entitlement.smart_nearby_alerts_enabled
+    ) {
+      auditLogger.warn('alerts.create_rejected', {
+        user_id: input.user_id,
+        phone_id: input.phone_id,
+        variant_id: input.variant_id ?? null,
+        reason: 'smart_nearby_requires_premium',
+        plan: entitlement.plan,
+      })
+      throw new AppError(
+        `Smart Nearby Alerts are part of ${premiumEntitlement.label}. Free Launch keeps one exact trusted-store alert.`,
+        402
+      )
+    }
+
+    if (
+      requestedAboveTargetPercent >
+      entitlement.default_max_above_target_percent
+    ) {
+      throw new AppError(
+        `${entitlement.label} supports nearby alerts up to ${entitlement.default_max_above_target_percent}% above your target.`,
+        entitlement.plan === 'free' ? 402 : 400
+      )
+    }
+
     const now = new Date()
     const last24Hours = new Date(
       now.getTime() - 24 * 60 * 60 * 1000
@@ -51,8 +122,10 @@ export const alertService = {
         max_active_alerts: entitlement.max_active_alerts,
       })
       throw new AppError(
-        `Your ${entitlement.plan} Decide plan supports up to ${entitlement.max_active_alerts} active alerts. Remove one to create another.`,
-        429
+        entitlement.plan === 'free'
+          ? `Free Launch includes 1 active trusted-store alert. Upgrade to ${premiumEntitlement.label} for ${premiumEntitlement.max_active_alerts} active alerts and Jiji marketplace alerts.`
+          : `Your ${entitlement.label} Decide plan supports up to ${entitlement.max_active_alerts} active alerts. Remove one to create another.`,
+        entitlement.plan === 'free' ? 402 : 429
       )
     }
 
@@ -65,7 +138,7 @@ export const alertService = {
         max_creations_per_24h: entitlement.max_creations_per_24h,
       })
       throw new AppError(
-        `Your ${entitlement.plan} Decide plan can create up to ${entitlement.max_creations_per_24h} alerts in 24 hours.`,
+        `Your ${entitlement.label} Decide plan can create up to ${entitlement.max_creations_per_24h} alerts in 24 hours.`,
         429
       )
     }
@@ -93,6 +166,7 @@ export const alertService = {
     const isDuplicate = existingAlerts.some(
       (alert) =>
         alert.phone_id === input.phone_id &&
+        alert.variant_id === (input.variant_id ?? null) &&
         alert.target_price === input.target_price &&
         alert.store === (input.store ?? null)
     )
@@ -101,6 +175,7 @@ export const alertService = {
       auditLogger.warn('alerts.create_rejected', {
         user_id: input.user_id,
         phone_id: input.phone_id,
+        variant_id: input.variant_id ?? null,
         target_price: input.target_price,
         store: input.store ?? 'any',
         reason: 'duplicate_active_alert',
@@ -111,14 +186,30 @@ export const alertService = {
       )
     }
 
-    const alert = await alertQueries.insertOwned(input)
+    const alertInput: CreateOwnedAlertInput = {
+      ...input,
+      nearby_deals_enabled:
+        entitlement.smart_nearby_alerts_enabled && requestedNearbyDeals,
+      marketplace_alerts_enabled:
+        entitlement.marketplace_alerts_enabled && requestedMarketplaceAlerts,
+      max_above_target_percent:
+        entitlement.smart_nearby_alerts_enabled && requestedNearbyDeals
+          ? requestedAboveTargetPercent ||
+            entitlement.default_max_above_target_percent
+          : 0,
+    }
+
+    const alert = await alertQueries.insertOwned(alertInput)
     auditLogger.info('alerts.created', {
       alert_id: alert.id,
       user_id: input.user_id,
       email: input.email,
       phone_id: input.phone_id,
+      variant_id: input.variant_id ?? null,
       target_price: input.target_price,
       store: input.store ?? 'any',
+      nearby_deals_enabled: alertInput.nearby_deals_enabled,
+      marketplace_alerts_enabled: alertInput.marketplace_alerts_enabled,
     })
     return alert
   },
@@ -156,7 +247,10 @@ export const alertService = {
   // sends the notification email for each one,
   // then marks them as triggered so they don't fire again.
   checkAndFireAlerts: async (): Promise<void> => {
-    const triggerable: TriggeredAlert[] = await alertQueries.findTriggerable()
+    const exactTriggerable: TriggeredAlert[] = await alertQueries.findTriggerable()
+    const smartTriggerable: TriggeredAlert[] =
+      await alertQueries.findSmartTriggerable()
+    const triggerable = [...exactTriggerable, ...smartTriggerable]
 
     if (triggerable.length === 0) {
       console.log('[alertService] No alerts to fire in this cycle.')
@@ -172,8 +266,22 @@ export const alertService = {
     // the failure individually rather than failing the entire batch.
     for (const triggered of triggerable) {
       try {
+        let notificationId: number | null = null
+
+        if (triggered.alert_kind !== 'exact_trusted') {
+          notificationId = await alertQueries.reserveNotification(triggered)
+
+          if (notificationId == null) {
+            continue
+          }
+        }
+
         await emailService.sendPriceAlert(triggered)
-        await alertQueries.markTriggered(triggered.alert_id)
+        if (triggered.alert_kind === 'exact_trusted') {
+          await alertQueries.markTriggered(triggered.alert_id)
+        } else if (notificationId != null) {
+          await alertQueries.markNotificationSent(notificationId)
+        }
 
         console.log(
           `[alertService] Alert ${triggered.alert_id} fired for ${triggered.email}`

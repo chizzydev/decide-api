@@ -15,11 +15,6 @@ const getLowestPrice = (
   return Math.min(...prices.map((p) => p.price_ngn))
 }
 
-const formatNaira = (amount: number | null): string => {
-  if (amount === null) return 'Not available'
-  return `₦${amount.toLocaleString('en-NG')}`
-}
-
 const formatPhoneItem = (
   phone: CompareResult['phone_a']
 ): AgentPresentationPhoneItem => ({
@@ -49,6 +44,7 @@ const mapRows = (
 
 const CORE_ROW_LABELS = new Set([
   'Lowest Current Price',
+  'Tracked pricing focus',
   'Performance Score',
   'Camera Score',
   'Battery Score',
@@ -65,6 +61,7 @@ const CORE_ROW_LABELS = new Set([
 
 const SUMMARY_ROW_LABELS = new Set([
   'Lowest Current Price',
+  'Tracked pricing focus',
   'Performance Score',
   'Camera Score',
   'Battery Score',
@@ -357,6 +354,21 @@ const buildActions = (result: CompareResult): AgentPresentationAction[] => [
   },
 ]
 
+const buildComparisonSubjects = (
+  result: CompareResult
+): AgentPresentation['comparison_subjects'] => ({
+  phone_a: {
+    name: result.phone_a.name,
+    slug: result.phone_a.slug,
+    variant_label: result.focused_variants.phone_a.label,
+  },
+  phone_b: {
+    name: result.phone_b.name,
+    slug: result.phone_b.slug,
+    variant_label: result.focused_variants.phone_b.label,
+  },
+})
+
 export const formatComparePresentation = (
   result: CompareResult
 ): AgentPresentation => {
@@ -377,6 +389,7 @@ export const formatComparePresentation = (
     tradeoffs: buildTradeoffs(result),
     primary_phone: primaryPhone,
     alternatives,
+    comparison_subjects: buildComparisonSubjects(result),
     comparison_rows: buildVisibleRows(result),
     actions: buildActions(result),
   }

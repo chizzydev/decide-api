@@ -12,7 +12,7 @@ const formatNaira = (amount: number): string =>
   `\u20A6${amount.toLocaleString('en-NG')}`
 
 const formatStoreName = (store: string): string =>
-  store.charAt(0).toUpperCase() + store.slice(1)
+  store === 'jiji' ? 'Jiji marketplace' : store.charAt(0).toUpperCase() + store.slice(1)
 
 const stripTrailingSlash = (value: string): string => value.replace(/\/+$/, '')
 
@@ -47,13 +47,27 @@ const getPasswordResetUrl = (token: string): string => {
   return `${base}${separator}token=${encodeURIComponent(token)}`
 }
 
+const getAlertPhoneUrl = (alert: TriggeredAlert): string => {
+  const slug = alert.matched_phone_slug ?? alert.phone_slug
+  const base = `${env.FRONTEND_URL}/phones/${slug}`
+
+  return alert.variant_id
+    ? `${base}?variant_id=${alert.variant_id}#variant-pricing`
+    : base
+}
+
 const buildPriceAlertHtml = (alert: TriggeredAlert): string => {
   const storeName = formatStoreName(alert.store)
   const currentPrice = formatNaira(alert.current_price)
   const targetPrice = formatNaira(alert.target_price)
-  const phoneUrl = `${env.FRONTEND_URL}/phones/${alert.phone_slug}`
+  const phoneUrl = getAlertPhoneUrl(alert)
   const storeUrl = alert.store_url ?? phoneUrl
   const manageUrl = `${env.FRONTEND_URL}/alerts`
+  const phoneDisplayName = alert.variant_label
+    ? `${alert.matched_phone_name ?? alert.phone_name} (${alert.variant_label})`
+    : alert.matched_phone_name ?? alert.phone_name
+  const isNearby = alert.alert_kind === 'nearby_trusted' || alert.alert_kind === 'nearby_marketplace'
+  const eyebrow = isNearby ? 'Smart Nearby Alert' : 'Price Drop Alert'
 
   return `
     <!DOCTYPE html>
@@ -61,7 +75,7 @@ const buildPriceAlertHtml = (alert: TriggeredAlert): string => {
     <head>
       <meta charset="UTF-8">
       <meta name="viewport" content="width=device-width, initial-scale=1.0">
-      <title>Price Drop Alert - ${escapeHtml(alert.phone_name)}</title>
+      <title>Price Drop Alert - ${escapeHtml(phoneDisplayName)}</title>
     </head>
     <body style="margin:0;padding:0;background-color:#F5F0E8;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;">
       <table width="100%" cellpadding="0" cellspacing="0" style="max-width:560px;margin:40px auto;">
@@ -75,15 +89,25 @@ const buildPriceAlertHtml = (alert: TriggeredAlert): string => {
         <tr>
           <td style="background-color:#FFFFFF;padding:32px;">
             <p style="margin:0 0 8px 0;font-size:12px;font-weight:700;letter-spacing:0.14em;text-transform:uppercase;color:#FFBA08;">
-              Price Drop Alert
+              ${escapeHtml(eyebrow)}
             </p>
             <h1 style="margin:0 0 16px 0;font-size:24px;font-weight:800;color:#0F0F0D;line-height:1.2;letter-spacing:-0.02em;">
-              ${escapeHtml(alert.phone_name)} just dropped to ${currentPrice}
+              ${escapeHtml(alert.verdict_label)}: ${escapeHtml(phoneDisplayName)} is now ${currentPrice}
             </h1>
             <p style="margin:0 0 28px 0;font-size:15px;color:#6B6860;line-height:1.6;">
-              Good news - the price you were waiting for is here.
+              ${escapeHtml(alert.verdict_note)}
+              <br><br>
               ${escapeHtml(storeName)} now has this phone at ${currentPrice},
-              which is at or below your target of ${targetPrice}.
+              ${
+                alert.current_price <= alert.target_price
+                  ? `which is at or below your target of ${targetPrice}.`
+                  : `which is close to your target of ${targetPrice}.`
+              }
+              ${
+                alert.store === 'jiji'
+                  ? ' This is a marketplace lead, not a trusted retail-store price, so inspect the seller and phone before paying.'
+                  : ''
+              }
             </p>
             <table width="100%" cellpadding="0" cellspacing="0" style="background-color:#F5F0E8;border-radius:8px;margin-bottom:28px;">
               <tr>
@@ -102,7 +126,7 @@ const buildPriceAlertHtml = (alert: TriggeredAlert): string => {
               </tr>
             </table>
             <a href="${escapeHtml(storeUrl)}" style="display:block;background-color:#0F0F0D;color:#FFFFFF;text-decoration:none;text-align:center;font-size:15px;font-weight:800;padding:16px 24px;border-radius:8px;margin-bottom:16px;letter-spacing:0.01em;">
-              Buy on ${escapeHtml(storeName)} ->
+              ${alert.store === 'jiji' ? 'Open marketplace lead' : `Buy on ${escapeHtml(storeName)}`} ->
             </a>
             <a href="${escapeHtml(phoneUrl)}" style="display:block;text-align:center;font-size:13px;color:#9B9888;text-decoration:none;margin-bottom:28px;">
               View full specs and other stores on Decide
@@ -130,13 +154,22 @@ const buildPriceAlertText = (alert: TriggeredAlert): string => {
   const storeName = formatStoreName(alert.store)
   const currentPrice = formatNaira(alert.current_price)
   const targetPrice = formatNaira(alert.target_price)
-  const phoneUrl = `${env.FRONTEND_URL}/phones/${alert.phone_slug}`
+  const phoneUrl = getAlertPhoneUrl(alert)
   const storeUrl = alert.store_url ?? phoneUrl
+  const phoneDisplayName = alert.variant_label
+    ? `${alert.matched_phone_name ?? alert.phone_name} (${alert.variant_label})`
+    : alert.matched_phone_name ?? alert.phone_name
+  const headline =
+    alert.alert_kind === 'nearby_trusted' || alert.alert_kind === 'nearby_marketplace'
+      ? 'Smart Nearby Alert'
+      : 'Price Drop Alert'
 
   return `
-Price Drop Alert - Decide
+${headline} - Decide
 
-${alert.phone_name} is now ${currentPrice} on ${storeName}.
+${alert.verdict_label}: ${phoneDisplayName} is now ${currentPrice} on ${storeName}.
+${alert.verdict_note}
+${alert.store === 'jiji' ? 'This is a marketplace lead, not a trusted retail-store price. Inspect the seller and phone before paying.' : ''}
 
 Your target price: ${targetPrice}
 Current price: ${currentPrice}
@@ -239,10 +272,14 @@ If you did not request this, you can safely ignore this email and your password 
 
 export const emailService = {
   sendPriceAlert: async (alert: TriggeredAlert): Promise<void> => {
+    const phoneDisplayName = alert.variant_label
+      ? `${alert.matched_phone_name ?? alert.phone_name} (${alert.variant_label})`
+      : alert.matched_phone_name ?? alert.phone_name
+
     const { error } = await resend.emails.send({
       from: env.EMAIL_FROM,
       to: alert.email,
-      subject: `Price Drop: ${alert.phone_name} is now ${formatNaira(alert.current_price)} on ${formatStoreName(alert.store)}`,
+      subject: `${alert.verdict_label}: ${phoneDisplayName} is now ${formatNaira(alert.current_price)} on ${formatStoreName(alert.store)}`,
       html: buildPriceAlertHtml(alert),
       text: buildPriceAlertText(alert),
     })

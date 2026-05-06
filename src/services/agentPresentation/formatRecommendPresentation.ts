@@ -747,6 +747,10 @@ const buildTitle = (
   result: RecommendationResult,
   topPhone: ScoredPhone | undefined
 ): string => {
+  if (result.brand_catalog_gap) {
+    return `${result.brand_catalog_gap.requested_brand} is not in Decide's active catalog yet`
+  }
+
   if (result.budget_gap) {
     return `Your budget is too low for ${result.budget_gap.brand_name} right now`
   }
@@ -779,6 +783,16 @@ const buildSummary = (
   if (result.budget_gap) {
     const gap = result.budget_gap
     return `The cheapest ${gap.brand_name} option available is ${gap.cheapest_phone_name} at ${formatFullNaira(gap.cheapest_price_ngn)}, which is above your current budget.`
+  }
+
+  if (result.brand_catalog_gap) {
+    const available = result.brand_catalog_gap.available_brands.slice(0, 6).join(', ')
+    const fallback =
+      topPhone != null
+        ? ` The closest useful alternative we found is ${topPhone.name}.`
+        : ''
+
+    return `I could not find ${result.brand_catalog_gap.requested_brand} in the active Decide catalog. Available brands include ${available}.${fallback}`
   }
 
   if (!topPhone) {
@@ -914,6 +928,14 @@ const buildReasons = (
     return [
       `No available ${result.budget_gap.brand_name} phone fits within your current budget.`,
       `The lowest priced option starts at ${formatFullNaira(result.budget_gap.cheapest_price_ngn)}.`,
+    ]
+  }
+
+  if (result.brand_catalog_gap) {
+    const available = result.brand_catalog_gap.available_brands.slice(0, 5).join(', ')
+    return [
+      `${result.brand_catalog_gap.requested_brand} is not currently active in the catalog.`,
+      `Available catalog brands include ${available}.`,
     ]
   }
 
@@ -1087,6 +1109,7 @@ const buildActions = (
     actions.push({
       type: 'view_alternatives',
       label: 'See alternatives',
+      payload: { slugs: alternatives.map((item) => item.slug) },
     })
   }
 
@@ -1094,7 +1117,11 @@ const buildActions = (
     actions.push({
       type: 'compare_phone',
       label: `Compare ${topPhone.name} with alternatives`,
-      payload: { slug: topPhone.slug },
+      payload: {
+        slug: topPhone.slug,
+        slug_a: topPhone.slug,
+        slug_b: alternatives[0].slug,
+      },
     })
   }
 

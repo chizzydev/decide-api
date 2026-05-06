@@ -8,11 +8,17 @@
     "build": "tsc",
     "start": "node dist/index.js",
     "seed": "npx ts-node src/db/seed.ts",
+    "seed:catalog": "npx ts-node src/db/seed.ts --skip-prices",
+    "images:catalog:clean": "npx ts-node src/scripts/populateCleanCatalogImages.ts",
+    "sync:marketplace:jiji": "npx ts-node src/scripts/syncJijiMarketplace.ts",
+    "load:test": "node scripts/load-test-public-routes.mjs",
+    "repair:prices:variant-uniqueness": "npx ts-node src/scripts/repairPriceVariantUniqueness.ts",
     "test": "vitest run",
     "test:watch": "vitest",
     "test:ui": "vitest --ui"
   },
   "dependencies": {
+    "@sentry/node": "^10.51.0",
     "axios": "^1.13.6",
     "bcrypt": "^6.0.0",
     "cheerio": "^1.2.0",

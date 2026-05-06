@@ -1,12 +1,24 @@
 // decide-api/src/services/phoneSlugAuditService.ts
 
 import pool from '../config/db'
+import { PHONES } from '../db/seed'
+import {
+  buildCatalogSeedLookupKey,
+  buildCatalogSeedLookupMap,
+} from './catalogSeedIdentity'
 
 type PhoneRow = {
   id: number
   name: string
   slug: string | null
   is_active: boolean
+  brand_slug: string
+}
+
+type SeedPhoneReference = {
+  brand_slug: string
+  name: string
+  slug: string
 }
 
 export type AuditIssue =
@@ -76,50 +88,66 @@ const slugify = (value: string): string => {
     .replace(/^-|-$/g, '')
 }
 
-const getCanonicalExpectedSlug = (name: string): string => {
-  return slugify(name)
+const CANONICAL_SEED_PHONES = buildCatalogSeedLookupMap<SeedPhoneReference>(
+  PHONES.map((phone) => ({
+    brand_slug: phone.brand_slug,
+    name: phone.name,
+    slug: phone.slug,
+  }))
+)
+
+const normalizePhoneRow = (phone: PhoneRow): PhoneRow => ({
+  ...phone,
+  id: Number(phone.id),
+})
+
+const getSeedPhoneReference = (
+  phone: Pick<PhoneRow, 'brand_slug' | 'name'>
+): SeedPhoneReference | undefined =>
+  CANONICAL_SEED_PHONES.get(buildCatalogSeedLookupKey(phone.brand_slug, phone.name))
+
+const getCanonicalExpectedSlug = (
+  phone: Pick<PhoneRow, 'brand_slug' | 'name'>
+): string => {
+  return getSeedPhoneReference(phone)?.slug ?? slugify(phone.name)
 }
 
-const getAcceptableSlugs = (name: string): string[] => {
-  const canonical = getCanonicalExpectedSlug(name)
+const getAcceptableSlugs = (
+  phone: Pick<PhoneRow, 'brand_slug' | 'name'>
+): string[] => {
+  const canonical = getCanonicalExpectedSlug(phone)
   const acceptable = new Set<string>([canonical])
 
-  const lower = name.toLowerCase().trim()
-
-  // Google Pixel → allow pixel-*
-  if (lower.startsWith('google pixel ')) {
-    acceptable.add(slugify(lower.replace(/^google\s+/, '')))
+  const brandPrefix = `${phone.brand_slug.toLowerCase()}-`
+  if (canonical.startsWith(brandPrefix)) {
+    acceptable.add(canonical.slice(brandPrefix.length))
   }
 
-  // Xiaomi POCO → allow poco-*
-  if (lower.startsWith('xiaomi poco ')) {
-    acceptable.add(slugify(lower.replace(/^xiaomi\s+/, '')))
-  }
-
-  // Samsung Galaxy → allow galaxy-*
-  if (lower.startsWith('samsung galaxy ')) {
-    acceptable.add(slugify(lower.replace(/^samsung\s+/, '')))
-  }
-
-  return [...acceptable]
+  return [...acceptable].filter((value) => value.length > 0)
 }
 
 const getAllPhones = async (): Promise<PhoneRow[]> => {
   const result = await pool.query<PhoneRow>(`
-    SELECT id, name, slug, is_active
-    FROM phones
-    WHERE is_active = true
-    ORDER BY id ASC
+    SELECT
+      p.id,
+      p.name,
+      p.slug,
+      p.is_active,
+      b.slug AS brand_slug
+    FROM phones p
+    JOIN brands b ON b.id = p.brand_id
+    WHERE p.is_active = true
+    ORDER BY p.id ASC
   `)
 
-  return result.rows
+  return result.rows.map(normalizePhoneRow)
 }
 
 const buildExpectedSlugMap = (phones: PhoneRow[]): Map<string, PhoneRow[]> => {
   const map = new Map<string, PhoneRow[]>()
 
   for (const phone of phones) {
-    const acceptableSlugs = getAcceptableSlugs(phone.name)
+    const acceptableSlugs = getAcceptableSlugs(phone)
 
     for (const slug of acceptableSlugs) {
       const existing = map.get(slug) ?? []
@@ -167,8 +195,8 @@ const auditPhones = (phones: PhoneRow[]): AuditRow[] => {
   const actualSlugMap = buildActualSlugMap(phones)
 
   for (const phone of phones) {
-    const canonicalExpectedSlug = getCanonicalExpectedSlug(phone.name)
-    const acceptableSlugs = getAcceptableSlugs(phone.name)
+    const canonicalExpectedSlug = getCanonicalExpectedSlug(phone)
+    const acceptableSlugs = getAcceptableSlugs(phone)
 
     if (!phone.slug) {
       issues.push({
@@ -239,12 +267,12 @@ const auditPhones = (phones: PhoneRow[]): AuditRow[] => {
 
 export const printSlugAuditReport = (result: SlugAuditResult): void => {
   if (result.issues.length === 0) {
-    console.log('✅ No slug issues found.')
+    console.log('No slug issues found.')
     return
   }
 
   console.log(`Fetched ${result.total} phones\n`)
-  console.log(`⚠️ Found ${result.issues.length} slug issue(s)\n`)
+  console.log(`Found ${result.issues.length} slug issue(s)\n`)
 
   for (const row of result.issues) {
     console.log(
@@ -281,14 +309,20 @@ export const fixSlugAuditIssues = async (
     await client.query('BEGIN')
 
     const phonesResult = await client.query<PhoneRow>(`
-      SELECT id, name, slug, is_active
-      FROM phones
-      WHERE is_active = true
-      ORDER BY id ASC
+      SELECT
+        p.id,
+        p.name,
+        p.slug,
+        p.is_active,
+        b.slug AS brand_slug
+      FROM phones p
+      JOIN brands b ON b.id = p.brand_id
+      WHERE p.is_active = true
+      ORDER BY p.id ASC
       FOR UPDATE
     `)
 
-    const phones = phonesResult.rows
+    const phones = phonesResult.rows.map(normalizePhoneRow)
     const issues = auditPhones(phones)
 
     const updated: SlugFixUpdatedRow[] = []
@@ -388,7 +422,7 @@ export const fixSlugAuditIssues = async (
         continue
       }
 
-      const targetOwnerCanonical = getCanonicalExpectedSlug(targetOwner.name)
+      const targetOwnerCanonical = getCanonicalExpectedSlug(targetOwner)
 
       if (
         issue.issue === 'slug_used_by_other_expected_name' &&

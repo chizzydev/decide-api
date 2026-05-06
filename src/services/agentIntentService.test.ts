@@ -101,4 +101,87 @@ describe('extractAgentIntent', () => {
       expect(result.priorities).toContain('battery')
     }
   })
+
+  it('detects natural compare phrasing beyond vs', async () => {
+    const withAnd = await extractAgentIntent('compare Redmi 13C and Redmi 15C')
+    const withOr = await extractAgentIntent('which is better Redmi 13C or Redmi 15C')
+    const comparedTo = await extractAgentIntent('Redmi 13C compared to Redmi 15C')
+
+    expect(withAnd.mode).toBe('compare')
+    expect(withOr.mode).toBe('compare')
+    expect(comparedTo.mode).toBe('compare')
+
+    if (withAnd.mode === 'compare') {
+      expect(withAnd.phone_a).toBe('Redmi 13C')
+      expect(withAnd.phone_b).toBe('Redmi 15C')
+    }
+
+    if (withOr.mode === 'compare') {
+      expect(withOr.phone_a).toBe('Redmi 13C')
+      expect(withOr.phone_b).toBe('Redmi 15C')
+    }
+
+    if (comparedTo.mode === 'compare') {
+      expect(comparedTo.phone_a).toBe('Redmi 13C')
+      expect(comparedTo.phone_b).toBe('Redmi 15C')
+    }
+  })
+
+  it('recognizes current catalog brands through aliases and casing', async () => {
+    const oppo = await extractAgentIntent('best Oppo under 350k')
+    const vivo = await extractAgentIntent('best VIVO phone around 400k')
+    const redmi = await extractAgentIntent('best Redmi under 300k')
+    const iphone = await extractAgentIntent('best iPhone under 800k')
+
+    expect(oppo.mode).toBe('recommend')
+    expect(vivo.mode).toBe('recommend')
+    expect(redmi.mode).toBe('recommend')
+    expect(iphone.mode).toBe('recommend')
+
+    if (oppo.mode === 'recommend') expect(oppo.brand_preference).toBe('oppo')
+    if (vivo.mode === 'recommend') expect(vivo.brand_preference).toBe('vivo')
+    if (redmi.mode === 'recommend') expect(redmi.brand_preference).toBe('xiaomi')
+    if (iphone.mode === 'recommend') expect(iphone.brand_preference).toBe('apple')
+  })
+
+  it('normalizes Nigerian price language', async () => {
+    const comma = await extractAgentIntent('best vivo under 350,000')
+    const spacedK = await extractAgentIntent('Oppo phones close to 350 K')
+    const range = await extractAgentIntent('phones between 300k and 400k')
+
+    if (comma.mode === 'recommend') {
+      expect(comma.budget_max).toBe(350000)
+    }
+
+    if (spacedK.mode === 'recommend') {
+      expect(spacedK.target_budget).toBe(350000)
+      expect(spacedK.is_approximate).toBe(true)
+    }
+
+    if (range.mode === 'recommend') {
+      expect(range.budget_min).toBe(300000)
+      expect(range.budget_max).toBe(400000)
+    }
+  })
+
+  it('detects intent-led recommendation prompts', async () => {
+    const gaming = await extractAgentIntent('phones for gaming under 500k')
+    const camera = await extractAgentIntent('best camera phone under 400k')
+    const student = await extractAgentIntent('best student phone under 200k')
+
+    if (gaming.mode === 'recommend') {
+      expect(gaming.usage_type).toBe('gaming')
+      expect(gaming.priorities).toEqual(expect.arrayContaining(['performance', 'battery']))
+    }
+
+    if (camera.mode === 'recommend') {
+      expect(camera.usage_type).toBe('photo')
+      expect(camera.priorities).toContain('camera')
+    }
+
+    if (student.mode === 'recommend') {
+      expect(student.usage_type).toBe('student')
+      expect(student.priorities).toContain('battery')
+    }
+  })
 })

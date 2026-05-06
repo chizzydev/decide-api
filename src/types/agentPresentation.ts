@@ -48,6 +48,12 @@ export interface AgentPresentationComparisonRow {
   is_priority_row: boolean
 }
 
+export interface AgentPresentationComparisonSubject {
+  name: string
+  slug: string
+  variant_label: string | null
+}
+
 export interface AgentPresentation {
   mode: AgentPresentationMode
   title: string
@@ -59,6 +65,10 @@ export interface AgentPresentation {
   tradeoffs: string[]
   primary_phone?: AgentPresentationPhoneItem
   alternatives: AgentPresentationPhoneItem[]
+  comparison_subjects?: {
+    phone_a: AgentPresentationComparisonSubject
+    phone_b: AgentPresentationComparisonSubject
+  }
   comparison_rows?: AgentPresentationComparisonRow[]
   actions: AgentPresentationAction[]
 }

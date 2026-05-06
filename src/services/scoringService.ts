@@ -1,4 +1,4 @@
-import pool from '../config/db'
+import { phoneQueries } from '../db/queries/phoneQueries'
 import {
   UserPreferences,
   ScoredPhone,
@@ -50,15 +50,6 @@ interface UsageThresholds {
   min_battery?: number
   min_build?: number
   min_ram_gb?: number
-}
-
-interface AggregatedPriceRow {
-  phone_id: number
-  store: 'jumia' | 'slot'
-  price_ngn: number
-  url: string | null
-  in_stock: boolean
-  scraped_at: Date
 }
 
 type InternalBudgetTier =
@@ -1276,26 +1267,37 @@ const enforceDiversity = (
     return ranked
   }
 
-  const topThree: ScoredPhone[] = []
-  const rest: ScoredPhone[] = []
-  const seenBrands = new Set<string>()
+  const [winner, ...remaining] = ranked
+  if (!winner || remaining.length === 0) return ranked
 
-  for (const phone of ranked) {
+  const topScore = winner.final_score
+  const closeEnoughForDiversity = (phone: ScoredPhone): boolean =>
+    phone.final_score >= topScore * 0.94 || topScore - phone.final_score <= 1.25
+
+  const topGroup: ScoredPhone[] = [winner]
+  const rest: ScoredPhone[] = []
+  const seenBrands = new Set<string>([winner.brand_name.toLowerCase()])
+
+  for (const phone of remaining) {
     const brand = phone.brand_name.toLowerCase()
 
-    if (topThree.length < 3 && !seenBrands.has(brand)) {
-      topThree.push(phone)
+    if (
+      topGroup.length < 3 &&
+      !seenBrands.has(brand) &&
+      closeEnoughForDiversity(phone)
+    ) {
+      topGroup.push(phone)
       seenBrands.add(brand)
     } else {
       rest.push(phone)
     }
   }
 
-  while (topThree.length < 3 && rest.length > 0) {
-    topThree.push(rest.shift()!)
+  while (topGroup.length < 3 && rest.length > 0) {
+    topGroup.push(rest.shift()!)
   }
 
-  return [...topThree, ...rest]
+  return [...topGroup, ...rest]
 }
 
 const fetchAllPrices = async (
@@ -1303,34 +1305,7 @@ const fetchAllPrices = async (
 ): Promise<Map<number, PriceRow[]>> => {
   if (phoneIds.length === 0) return new Map()
 
-  const result = await pool.query<AggregatedPriceRow>(
-    `SELECT DISTINCT ON (phone_id, store)
-       phone_id, store, price_ngn, url, in_stock, scraped_at
-     FROM prices
-     WHERE phone_id = ANY($1::int[])
-       AND price_ngn > 0
-       AND is_valid = true
-       AND store IN ('jumia', 'slot')
-     ORDER BY phone_id, store, scraped_at DESC`,
-    [phoneIds]
-  )
-
-  const map = new Map<number, PriceRow[]>()
-
-  for (const row of result.rows) {
-    const existing = map.get(row.phone_id) ?? []
-    existing.push({
-      phone_id: row.phone_id,
-      store: row.store,
-      price_ngn: row.price_ngn,
-      url: row.url,
-      in_stock: row.in_stock,
-      scraped_at: row.scraped_at,
-    })
-    map.set(row.phone_id, existing)
-  }
-
-  return map
+  return phoneQueries.getCurrentStoreOffersMap(phoneIds)
 }
 
 export const scorePhones = async (

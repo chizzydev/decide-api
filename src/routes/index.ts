@@ -12,6 +12,10 @@ import { authRoutes }      from './auth'
 import { mobileAuthRoutes } from './mobileAuth'
 import { reviewRoutes }    from './reviews'
 import { savedRoutes }     from './saved'
+import { marketRoutes }    from './market'
+import { editorialRoutes } from './editorial'
+import { watchlistRoutes } from './watchlist'
+import { billingRoutes }   from './billing'
 import agentRoutes         from './agent'
 
 export const router = Router()
@@ -27,6 +31,10 @@ router.use('/auth',      authRoutes)
 router.use('/mobile-auth', mobileAuthRoutes)
 router.use('/reviews',   reviewRoutes)
 router.use('/saved',     savedRoutes)
+router.use('/watchlist', watchlistRoutes)
+router.use('/market',    marketRoutes)
+router.use('/editorial', editorialRoutes)
+router.use('/billing',   billingRoutes)
 
 // ✅ Agent route
 router.use('/agent', agentRoutes)

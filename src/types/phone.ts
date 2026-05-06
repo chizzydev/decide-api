@@ -80,8 +80,13 @@ export interface Phone {
 
   // Meta
   image_url: string | null
+  manual_image_url: string | null
+  manual_image_note: string | null
+  exclude_from_price_attention: boolean
+  price_attention_note: string | null
   is_active: boolean
   is_featured: boolean
+  showcase_priority: number
   released_year: number | null
   source_id: string | null
 
@@ -96,21 +101,37 @@ export interface PhoneWithBrand extends Phone {
   brand_logo_url: string | null
 }
 
+export interface PhoneVariant {
+  id: number
+  phone_id: number
+  label: string
+  ram_gb: number | null
+  storage_gb: number | null
+  is_default: boolean
+  is_active: boolean
+  prices: CurrentPrice[]
+}
+
 // The shape returned on a phone detail page —
 // includes current prices and tags alongside the full spec sheet
 export interface PhoneDetail extends PhoneWithBrand {
   prices: PriceRecord[]
+  variants?: PhoneVariant[]
   tags: string[]
 }
 
 export interface PriceRecord {
   id: number
   phone_id: number
+  variant_id?: number | null
   store: 'jumia'|'slot'
   price_ngn: number
   url: string | null
   in_stock: boolean
   scraped_at: Date
+  variant_label?: string | null
+  variant_ram_gb?: number | null
+  variant_storage_gb?: number | null
 }
 
 // The latest price per store for a phone —
@@ -121,6 +142,10 @@ export interface CurrentPrice {
   url: string | null
   in_stock: boolean
   scraped_at: Date
+  variant_id?: number | null
+  variant_label?: string | null
+  variant_ram_gb?: number | null
+  variant_storage_gb?: number | null
 }
 
 export interface PhoneTag {

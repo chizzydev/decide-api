@@ -10,8 +10,16 @@ import {
 const GOOGLE_REAUTH_MAX_AGE_SECONDS =
   env.GOOGLE_REAUTH_MAX_AGE_MINUTES * 60
 
-const googleClient = env.GOOGLE_CLIENT_ID
-  ? new OAuth2Client(env.GOOGLE_CLIENT_ID)
+const allowedGoogleAudiences = Array.from(
+  new Set(
+    [env.GOOGLE_CLIENT_ID, ...env.GOOGLE_CLIENT_IDS].filter(
+      (value): value is string => Boolean(value)
+    )
+  )
+)
+
+const googleClient = allowedGoogleAudiences.length > 0
+  ? new OAuth2Client(allowedGoogleAudiences[0])
   : null
 
 export interface VerifiedGoogleIdentity {
@@ -23,12 +31,15 @@ export interface VerifiedGoogleIdentity {
 }
 
 const requireGoogleClient = () => {
-  if (!env.GOOGLE_CLIENT_ID || !googleClient) {
+  if (allowedGoogleAudiences.length === 0 || !googleClient) {
     auditLogger.error('google_auth.backend_not_configured')
     throw new AppError('Google auth is not configured on the backend.', 503)
   }
 
-  return googleClient
+  return {
+    client: googleClient,
+    audiences: allowedGoogleAudiences,
+  }
 }
 
 export const googleIdentityService = {
@@ -41,11 +52,11 @@ export const googleIdentityService = {
       requestContext?: AuditRequestContext
     }
   ): Promise<VerifiedGoogleIdentity> => {
-    const client = requireGoogleClient()
+    const { client, audiences } = requireGoogleClient()
 
     const ticket = await client.verifyIdToken({
       idToken,
-      audience: env.GOOGLE_CLIENT_ID,
+      audience: audiences,
     })
 
     const payload = ticket.getPayload()

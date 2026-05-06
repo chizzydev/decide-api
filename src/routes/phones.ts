@@ -5,8 +5,10 @@ import {
   getPhones,
   getPhoneBySlug,
   getFeaturedPhones,
+  getMarketplaceOffersBySlug,
   searchPhones,
 } from '../controllers/phoneController'
+import { catalogCache, detailCache, marketCache } from '../middleware/cacheControl'
 import { defaultLimiter } from '../middleware/rateLimiter'
 
 export const phoneRoutes = Router()
@@ -15,16 +17,20 @@ export const phoneRoutes = Router()
 phoneRoutes.use(defaultLimiter)
 
 // GET /api/v1/phones
-phoneRoutes.get('/', getPhones)
+phoneRoutes.get('/', catalogCache, getPhones)
 
 // GET /api/v1/phones/featured
 // Must be defined before /:slug to prevent "featured"
 // being matched as a slug parameter
-phoneRoutes.get('/featured', getFeaturedPhones)
+phoneRoutes.get('/featured', catalogCache, getFeaturedPhones)
 
 // GET /api/v1/phones/search?q=
 // Same reason as above — defined before /:slug
-phoneRoutes.get('/search', searchPhones)
+phoneRoutes.get('/search', catalogCache, searchPhones)
+
+// GET /api/v1/phones/:slug/marketplace-offers
+// Marketplace signals are separate from trusted current prices.
+phoneRoutes.get('/:slug/marketplace-offers', marketCache, getMarketplaceOffersBySlug)
 
 // GET /api/v1/phones/:slug
-phoneRoutes.get('/:slug', getPhoneBySlug)
+phoneRoutes.get('/:slug', detailCache, getPhoneBySlug)

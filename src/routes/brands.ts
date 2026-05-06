@@ -2,6 +2,7 @@
 
 import { Router } from 'express'
 import { getBrands, getBrandBySlug } from '../controllers/brandController'
+import { catalogCache, detailCache } from '../middleware/cacheControl'
 import { defaultLimiter } from '../middleware/rateLimiter'
 
 export const brandRoutes = Router()
@@ -10,7 +11,7 @@ brandRoutes.use(defaultLimiter)
 
 // GET /api/v1/brands
 // Accepts optional query param: os_type=android
-brandRoutes.get('/', getBrands)
+brandRoutes.get('/', catalogCache, getBrands)
 
 // GET /api/v1/brands/:slug
-brandRoutes.get('/:slug', getBrandBySlug)
+brandRoutes.get('/:slug', detailCache, getBrandBySlug)

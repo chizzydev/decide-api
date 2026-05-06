@@ -4,6 +4,7 @@ import pool from '../config/db'
 import { scorePhones } from './scoringService'
 import { UserPreferences, ScoredPhone } from '../types'
 import { AnalyzeInput } from '../validators/analyzeValidator'
+import { phoneQueries } from '../db/queries/phoneQueries'
 
 export type VerdictLabel =
   | 'excellent_choice'
@@ -225,15 +226,7 @@ export const analyzePhone = async (
 
   const dealbreakerReason = getDealbreakerReason(phone)
 
-  const priceResult = await pool.query<{ price_ngn: number | null }>(
-    `SELECT MIN(price_ngn) AS price_ngn
-     FROM prices
-     WHERE phone_id = $1
-       AND price_ngn > 0`,
-    [phone.id]
-  )
-
-  const lowestPrice = priceResult.rows[0]?.price_ngn ?? null
+  const lowestPrice = await phoneQueries.getLowestValidPrice(phone.id)
 
   const alternatives = await getAlternatives({
     os_type: phone.os_type,
@@ -355,8 +348,6 @@ const getAlternatives = async ({
   priorities: UserPreferences['priorities']
   exclude_slug: string
 }): Promise<ScoredPhone[]> => {
-  const { phoneQueries } = await import('../db/queries/phoneQueries')
-
   const effectiveBudget =
     typeof budget === 'number'
       ? Math.round(budget * 1.05)

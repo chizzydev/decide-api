@@ -196,7 +196,7 @@ const buildActions = (phone: PhoneDetail): AgentPresentationAction[] => {
     {
       type: 'compare_phone',
       label: `Compare ${phone.name} with another phone`,
-      payload: { slug: phone.slug, name: phone.name },
+      payload: { slug: phone.slug, slug_a: phone.slug, name: phone.name },
     },
   ]
 

@@ -275,7 +275,11 @@ const buildActions = (
     actions.push({
       type: 'compare_phone',
       label: `Compare ${primaryPhone.name} with alternatives`,
-      payload: { slug: primaryPhone.slug },
+      payload: {
+        slug: primaryPhone.slug,
+        slug_a: primaryPhone.slug,
+        slug_b: alternatives[0].slug,
+      },
     })
   }
 

@@ -117,6 +117,9 @@ CREATE INDEX idx_phones_slug ON phones (slug);
 CREATE INDEX idx_phones_brand_id ON phones (brand_id);
 CREATE INDEX idx_phones_os_type ON phones (os_type);
 CREATE INDEX idx_phones_is_active ON phones (is_active);
+CREATE UNIQUE INDEX idx_phones_active_brand_name_unique
+  ON phones (brand_id, LOWER(name))
+  WHERE is_active = true;
 
 -- Composite index — most common query pattern in the assistant flow
 CREATE INDEX idx_phones_os_active ON phones (os_type, is_active);
@@ -137,7 +140,7 @@ COMMENT ON COLUMN phones.source_id IS 'GSMArena device ID used to sync and refre
 CREATE TABLE prices (
   id          BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   phone_id    BIGINT NOT NULL REFERENCES phones (id),
-  store       TEXT NOT NULL,        -- "jumia" | "konga" | "slot"
+  store       TEXT NOT NULL,        -- trusted retail source, currently "jumia" | "slot"
   price_ngn   INTEGER NOT NULL,     -- Price in Naira — no decimals for currency
   url         TEXT,                 -- Direct product URL on that store
   in_stock    BOOLEAN NOT NULL DEFAULT true,
@@ -155,6 +158,47 @@ COMMENT ON COLUMN prices.price_ngn IS 'Price in Nigerian Naira. Integer — no k
 
 
 -- =============================================================
+-- MARKETPLACE_OFFERS
+-- Buyer-signal listings from marketplace sources such as Jiji.
+-- Never used as trusted current retail prices.
+-- =============================================================
+
+CREATE TABLE marketplace_offers (
+  id               BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  phone_id         BIGINT NOT NULL REFERENCES phones (id) ON DELETE CASCADE,
+  variant_id       INTEGER REFERENCES phone_variants (id) ON DELETE SET NULL,
+  source           TEXT NOT NULL,
+  listing_title    TEXT NOT NULL,
+  price_ngn        INTEGER NOT NULL,
+  url              TEXT NOT NULL,
+  location         TEXT,
+  condition_label  TEXT,
+  seller_type      TEXT,
+  confidence_score INTEGER NOT NULL DEFAULT 0,
+  trust_label      TEXT NOT NULL DEFAULT 'marketplace',
+  is_active        BOOLEAN NOT NULL DEFAULT true,
+  scraped_at       TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  created_at       TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE UNIQUE INDEX marketplace_offers_source_url_unique
+  ON marketplace_offers (source, url);
+
+CREATE INDEX idx_marketplace_offers_phone_scraped
+  ON marketplace_offers (phone_id, scraped_at DESC);
+
+CREATE INDEX idx_marketplace_offers_variant_scraped
+  ON marketplace_offers (variant_id, scraped_at DESC)
+  WHERE variant_id IS NOT NULL;
+
+CREATE INDEX idx_marketplace_offers_active_source
+  ON marketplace_offers (source, is_active);
+
+COMMENT ON TABLE marketplace_offers IS 'Marketplace/listing signals such as Jiji. Not trusted retail current prices.';
+COMMENT ON COLUMN marketplace_offers.trust_label IS 'Always separate from trusted retail prices; use as marketplace or used-price signal only.';
+
+
+-- =============================================================
 -- PRICE_ALERTS
 -- Users set a target price for a phone
 -- alertChecker cron job checks this table every 6 hours
@@ -166,7 +210,10 @@ CREATE TABLE price_alerts (
   user_id         UUID REFERENCES users (id) ON DELETE CASCADE,
   email           TEXT NOT NULL,
   target_price    INTEGER NOT NULL,   -- Alert fires when any store hits this price
-  store           TEXT,               -- null = any store | "jumia" | "konga" | "slot"
+  store           TEXT,               -- null = any trusted store | "jumia" | "slot" | "jiji" marketplace opt-in
+  nearby_deals_enabled BOOLEAN NOT NULL DEFAULT false,
+  marketplace_alerts_enabled BOOLEAN NOT NULL DEFAULT false,
+  max_above_target_percent INTEGER NOT NULL DEFAULT 0 CHECK (max_above_target_percent BETWEEN 0 AND 25),
   is_active       BOOLEAN NOT NULL DEFAULT true,
   triggered_at    TIMESTAMPTZ,        -- Set when alert fires. null = not yet fired
   created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW()
@@ -191,6 +238,52 @@ COMMENT ON TABLE price_alerts IS 'User price alert subscriptions. Checked every 
 COMMENT ON COLUMN price_alerts.store IS 'null means alert fires when ANY store hits the target price';
 COMMENT ON COLUMN price_alerts.triggered_at IS 'Populated when email is sent. Used to avoid duplicate alerts';
 COMMENT ON COLUMN price_alerts.user_id IS 'Authenticated Decide account that owns the alert. Null only for legacy rows pending migration.';
+
+CREATE TABLE alert_notifications (
+  id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  alert_id BIGINT NOT NULL REFERENCES price_alerts (id) ON DELETE CASCADE,
+  user_id UUID REFERENCES users (id) ON DELETE CASCADE,
+  matched_phone_id BIGINT NOT NULL REFERENCES phones (id),
+  matched_variant_id BIGINT REFERENCES phone_variants (id),
+  source TEXT NOT NULL CHECK (source IN ('jumia', 'slot', 'jiji')),
+  alert_kind TEXT NOT NULL CHECK (alert_kind IN ('exact_trusted', 'exact_marketplace', 'nearby_trusted', 'nearby_marketplace')),
+  verdict TEXT NOT NULL CHECK (verdict IN ('buy_now', 'wait', 'risky', 'better_alternative', 'marketplace_lead')),
+  current_price INTEGER NOT NULL,
+  target_price INTEGER NOT NULL,
+  store_url TEXT,
+  notification_key TEXT NOT NULL,
+  sent_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX idx_alert_notifications_alert_created ON alert_notifications (alert_id, created_at DESC);
+CREATE INDEX idx_alert_notifications_user_created ON alert_notifications (user_id, created_at DESC);
+CREATE UNIQUE INDEX idx_alert_notifications_key_unique ON alert_notifications (notification_key);
+
+
+-- =============================================================
+-- PHONE_SEARCH_ALIASES
+-- Canonical phone names stay seed-authoritative.
+-- Store-facing wording differences live here instead.
+-- =============================================================
+
+CREATE TABLE phone_search_aliases (
+  id          BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  phone_id    BIGINT NOT NULL REFERENCES phones (id) ON DELETE CASCADE,
+  alias       TEXT NOT NULL,
+  usage       TEXT NOT NULL DEFAULT 'all'
+              CHECK (usage IN ('all', 'price', 'image')),
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX idx_phone_search_aliases_phone_id ON phone_search_aliases (phone_id);
+CREATE INDEX idx_phone_search_aliases_usage ON phone_search_aliases (usage);
+CREATE UNIQUE INDEX idx_phone_search_aliases_phone_usage_alias_unique
+  ON phone_search_aliases (phone_id, usage, LOWER(alias));
+
+COMMENT ON TABLE phone_search_aliases IS 'Retailer/store search aliases for a phone. Keeps canonical names separate from retailer wording.';
+COMMENT ON COLUMN phone_search_aliases.usage IS 'all = shared by price and image scraping, price = price-only, image = image-only';
 
 
 -- =============================================================
@@ -300,6 +393,10 @@ CREATE TRIGGER brands_updated_at
 
 CREATE TRIGGER phones_updated_at
   BEFORE UPDATE ON phones
+  FOR EACH ROW EXECUTE FUNCTION update_updated_at();
+
+CREATE TRIGGER phone_search_aliases_updated_at
+  BEFORE UPDATE ON phone_search_aliases
   FOR EACH ROW EXECUTE FUNCTION update_updated_at();
 
 CREATE TRIGGER mobile_auth_sessions_updated_at

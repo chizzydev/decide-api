@@ -51,6 +51,22 @@ export const compareSchema = z.object({
   // When present, the comparison table highlights rows relevant
   // to the user's stated priorities.
   priorities: priorityWeightsSchema.optional(),
+
+  left_variant_id: z
+    .number({
+      invalid_type_error: 'left_variant_id must be a number',
+    })
+    .int('left_variant_id must be a whole number')
+    .positive('left_variant_id must be positive')
+    .optional(),
+
+  right_variant_id: z
+    .number({
+      invalid_type_error: 'right_variant_id must be a number',
+    })
+    .int('right_variant_id must be a whole number')
+    .positive('right_variant_id must be positive')
+    .optional(),
 })
 
   // Prevent comparing a phone against itself

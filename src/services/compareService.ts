@@ -5,7 +5,21 @@
 // Called by compareController — never touches req or res directly.
 
 import { phoneQueries } from '../db/queries/phoneQueries'
-import { PhoneDetail, CurrentPrice, UserPreferences } from '../types'
+import { phoneLongevityService } from './phoneLongevityService'
+import { repairSupportService } from './repairSupportService'
+import { resaleValueService } from './resaleValueService'
+import {
+  focusedVariantService,
+  type FocusedVariantSelection,
+} from './focusedVariantService'
+import {
+  PhoneDetail,
+  CurrentPrice,
+  UserPreferences,
+  LongevitySignal,
+  RepairSupportSignal,
+  ResaleValueSignal,
+} from '../types'
 
 // Every row in the comparison table follows this shape.
 // winner is the slug of the winning phone or null if it is a draw.
@@ -17,12 +31,41 @@ interface CompareRow {
   is_priority_row: boolean
 }
 
+export interface CompareSummary {
+  headline: string
+  subheadline: string
+  strengths_a: string[]
+  strengths_b: string[]
+}
+
+export interface CompareOwnershipLayer {
+  longevity_signal: LongevitySignal
+  repair_support_signal: RepairSupportSignal
+  resale_value_signal: ResaleValueSignal
+}
+
+export type CompareFocusedVariant = FocusedVariantSelection
+
 // The full shape returned to the frontend comparison page.
 export interface CompareResult {
   phone_a: PhoneDetail
   phone_b: PhoneDetail
   rows: CompareRow[]
   overall_winner: string | null
+  summary: CompareSummary
+  ownership: {
+    phone_a: CompareOwnershipLayer
+    phone_b: CompareOwnershipLayer
+  }
+  focused_variants: {
+    phone_a: CompareFocusedVariant
+    phone_b: CompareFocusedVariant
+  }
+}
+
+interface CompareVariantScope {
+  left_variant_id?: number
+  right_variant_id?: number
 }
 
 const pickWinner = (
@@ -44,6 +87,50 @@ const pickWinner = (
 
 const formatBoolean = (value: boolean): string => {
   return value ? 'Yes' : 'No'
+}
+
+const SUPPORT_OUTLOOK_LABELS: Record<LongevitySignal['support_outlook'], string> = {
+  strong: 'Strong support runway',
+  good: 'Healthy support runway',
+  limited: 'Limited support runway',
+  expired: 'Support ending',
+  unknown: 'Support unclear',
+}
+
+const REPAIR_OUTLOOK_LABELS: Record<RepairSupportSignal['outlook'], string> = {
+  strong: 'Repair friendly',
+  fair: 'Repair mixed',
+  weak: 'Repair risk',
+  unknown: 'Repair unclear',
+}
+
+const RESALE_OUTLOOK_LABELS: Record<ResaleValueSignal['outlook'], string> = {
+  strong: 'Resale strong',
+  fair: 'Resale fair',
+  weak: 'Resale weak',
+  unknown: 'Resale unclear',
+}
+
+const SUPPORT_OUTLOOK_SCORE: Record<LongevitySignal['support_outlook'], number | null> = {
+  strong: 4,
+  good: 3,
+  limited: 2,
+  expired: 1,
+  unknown: null,
+}
+
+const REPAIR_OUTLOOK_SCORE: Record<RepairSupportSignal['outlook'], number | null> = {
+  strong: 3,
+  fair: 2,
+  weak: 1,
+  unknown: null,
+}
+
+const RESALE_OUTLOOK_SCORE: Record<ResaleValueSignal['outlook'], number | null> = {
+  strong: 3,
+  fair: 2,
+  weak: 1,
+  unknown: null,
 }
 
 const getLowestPrice = (prices: CurrentPrice[]): number | null => {
@@ -81,31 +168,59 @@ const getRowWeight = (row: CompareRow): number => {
     case 'OS Update Years':
       return 2
 
+    case 'Support runway':
+    case 'Repair outlook':
+    case 'Resale confidence':
+      return 3
+
     default:
       return 1
   }
 }
 
+const buildOwnershipLayer = (phone: PhoneDetail): CompareOwnershipLayer => ({
+  longevity_signal: phoneLongevityService.getSignal(phone),
+  repair_support_signal: repairSupportService.getSignal(phone),
+  resale_value_signal: resaleValueService.getSignal(phone),
+})
+
 const buildCompareRows = (
   phone_a: PhoneDetail,
   phone_b: PhoneDetail,
-  priorities?: UserPreferences['priorities']
+  focusedVariantA: CompareFocusedVariant,
+  focusedVariantB: CompareFocusedVariant,
+  priorities?: UserPreferences['priorities'],
+  ownership_a: CompareOwnershipLayer = buildOwnershipLayer(phone_a),
+  ownership_b: CompareOwnershipLayer = buildOwnershipLayer(phone_b)
 ): CompareRow[] => {
   const a = phone_a
   const b = phone_b
+  const aPrices = focusedVariantA.prices.length > 0 ? focusedVariantA.prices : a.prices
+  const bPrices = focusedVariantB.prices.length > 0 ? focusedVariantB.prices : b.prices
+  const aRamGb = focusedVariantA.ram_gb ?? a.ram_gb
+  const bRamGb = focusedVariantB.ram_gb ?? b.ram_gb
+  const aStorageGb = focusedVariantA.storage_gb ?? a.storage_gb
+  const bStorageGb = focusedVariantB.storage_gb ?? b.storage_gb
 
   return [
     {
       label: 'Lowest Current Price',
-      phone_a_value: formatNaira(getLowestPrice(a.prices)),
-      phone_b_value: formatNaira(getLowestPrice(b.prices)),
+      phone_a_value: formatNaira(getLowestPrice(aPrices)),
+      phone_b_value: formatNaira(getLowestPrice(bPrices)),
       winner: pickWinner(
         a.slug,
         b.slug,
-        getLowestPrice(a.prices),
-        getLowestPrice(b.prices),
+        getLowestPrice(aPrices),
+        getLowestPrice(bPrices),
         false
       ),
+      is_priority_row: false,
+    },
+    {
+      label: 'Tracked pricing focus',
+      phone_a_value: focusedVariantA.label ?? 'Core tracked configuration',
+      phone_b_value: focusedVariantB.label ?? 'Core tracked configuration',
+      winner: null,
       is_priority_row: false,
     },
 
@@ -140,16 +255,16 @@ const buildCompareRows = (
     },
     {
       label: 'RAM',
-      phone_a_value: a.ram_gb ? `${a.ram_gb}GB` : null,
-      phone_b_value: b.ram_gb ? `${b.ram_gb}GB` : null,
-      winner: pickWinner(a.slug, b.slug, a.ram_gb, b.ram_gb),
+      phone_a_value: aRamGb ? `${aRamGb}GB` : null,
+      phone_b_value: bRamGb ? `${bRamGb}GB` : null,
+      winner: pickWinner(a.slug, b.slug, aRamGb, bRamGb),
       is_priority_row: false,
     },
     {
       label: 'Storage',
-      phone_a_value: a.storage_gb ? `${a.storage_gb}GB` : null,
-      phone_b_value: b.storage_gb ? `${b.storage_gb}GB` : null,
-      winner: pickWinner(a.slug, b.slug, a.storage_gb, b.storage_gb),
+      phone_a_value: aStorageGb ? `${aStorageGb}GB` : null,
+      phone_b_value: bStorageGb ? `${bStorageGb}GB` : null,
+      winner: pickWinner(a.slug, b.slug, aStorageGb, bStorageGb),
       is_priority_row: false,
     },
     {
@@ -283,6 +398,42 @@ const buildCompareRows = (
       winner: null,
       is_priority_row: false,
     },
+    {
+      label: 'Support runway',
+      phone_a_value: SUPPORT_OUTLOOK_LABELS[ownership_a.longevity_signal.support_outlook],
+      phone_b_value: SUPPORT_OUTLOOK_LABELS[ownership_b.longevity_signal.support_outlook],
+      winner: pickWinner(
+        a.slug,
+        b.slug,
+        SUPPORT_OUTLOOK_SCORE[ownership_a.longevity_signal.support_outlook],
+        SUPPORT_OUTLOOK_SCORE[ownership_b.longevity_signal.support_outlook]
+      ),
+      is_priority_row: false,
+    },
+    {
+      label: 'Repair outlook',
+      phone_a_value: REPAIR_OUTLOOK_LABELS[ownership_a.repair_support_signal.outlook],
+      phone_b_value: REPAIR_OUTLOOK_LABELS[ownership_b.repair_support_signal.outlook],
+      winner: pickWinner(
+        a.slug,
+        b.slug,
+        REPAIR_OUTLOOK_SCORE[ownership_a.repair_support_signal.outlook],
+        REPAIR_OUTLOOK_SCORE[ownership_b.repair_support_signal.outlook]
+      ),
+      is_priority_row: false,
+    },
+    {
+      label: 'Resale confidence',
+      phone_a_value: RESALE_OUTLOOK_LABELS[ownership_a.resale_value_signal.outlook],
+      phone_b_value: RESALE_OUTLOOK_LABELS[ownership_b.resale_value_signal.outlook],
+      winner: pickWinner(
+        a.slug,
+        b.slug,
+        RESALE_OUTLOOK_SCORE[ownership_a.resale_value_signal.outlook],
+        RESALE_OUTLOOK_SCORE[ownership_b.resale_value_signal.outlook]
+      ),
+      is_priority_row: false,
+    },
 
     {
       label: 'OS Version',
@@ -326,11 +477,62 @@ const determineOverallWinner = (
   return score_a > score_b ? slug_a : slug_b
 }
 
+const formatCompareValue = (
+  value: string | number | boolean | null
+): string => {
+  if (value === null) return 'Not specified'
+  if (typeof value === 'boolean') return value ? 'Yes' : 'No'
+  return String(value)
+}
+
+const buildStrengthsForPhone = (
+  rows: CompareRow[],
+  winnerSlug: string,
+  side: 'a' | 'b'
+): string[] => {
+  return rows
+    .filter((row) => row.winner === winnerSlug)
+    .sort((left, right) => getRowWeight(right) - getRowWeight(left))
+    .slice(0, 3)
+    .map((row) => {
+      const value = side === 'a' ? row.phone_a_value : row.phone_b_value
+      return `${row.label}: ${formatCompareValue(value)}`
+    })
+}
+
+const buildSummary = (
+  rows: CompareRow[],
+  phone_a: PhoneDetail,
+  phone_b: PhoneDetail,
+  overall_winner: string | null
+): CompareSummary => {
+  if (!overall_winner) {
+    return {
+      headline: 'This comparison is very close',
+      subheadline:
+        'Both phones trade wins across important categories, so the better buy depends on what matters more to you.',
+      strengths_a: buildStrengthsForPhone(rows, phone_a.slug, 'a'),
+      strengths_b: buildStrengthsForPhone(rows, phone_b.slug, 'b'),
+    }
+  }
+
+  const winner = overall_winner === phone_a.slug ? phone_a : phone_b
+  const loser = overall_winner === phone_a.slug ? phone_b : phone_a
+
+  return {
+    headline: `${winner.name} comes out ahead overall`,
+    subheadline: `${winner.name} wins more of the rows Decide weights heavily right now, but ${loser.name} still has a few reasons buyers may prefer it.`,
+    strengths_a: buildStrengthsForPhone(rows, phone_a.slug, 'a'),
+    strengths_b: buildStrengthsForPhone(rows, phone_b.slug, 'b'),
+  }
+}
+
 export const compareService = {
   compareTwoPhones: async (
     slug_a: string,
     slug_b: string,
-    priorities?: UserPreferences['priorities']
+    priorities?: UserPreferences['priorities'],
+    variantScope: CompareVariantScope = {}
   ): Promise<CompareResult | null> => {
     const [phone_a, phone_b] = await Promise.all([
       phoneQueries.findBySlug(slug_a),
@@ -339,7 +541,23 @@ export const compareService = {
 
     if (!phone_a || !phone_b) return null
 
-    const rows = buildCompareRows(phone_a, phone_b, priorities)
+    const ownership = {
+      phone_a: buildOwnershipLayer(phone_a),
+      phone_b: buildOwnershipLayer(phone_b),
+    }
+    const focused_variants = {
+      phone_a: focusedVariantService.select(phone_a, variantScope.left_variant_id),
+      phone_b: focusedVariantService.select(phone_b, variantScope.right_variant_id),
+    }
+    const rows = buildCompareRows(
+      phone_a,
+      phone_b,
+      focused_variants.phone_a,
+      focused_variants.phone_b,
+      priorities,
+      ownership.phone_a,
+      ownership.phone_b
+    )
     const overall_winner = determineOverallWinner(rows, phone_a.slug, phone_b.slug)
 
     return {
@@ -347,6 +565,9 @@ export const compareService = {
       phone_b,
       rows,
       overall_winner,
+      summary: buildSummary(rows, phone_a, phone_b, overall_winner),
+      ownership,
+      focused_variants,
     }
   },
 }

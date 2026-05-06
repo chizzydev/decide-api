@@ -1,5 +1,5 @@
-import pool from '../config/db'
 import { phoneQueries } from '../db/queries/phoneQueries'
+import { brandQueries } from '../db/queries/brandQueries'
 import { scorePhones } from './scoringService'
 import { applyRealityGuard } from './realityGuardService'
 import {
@@ -147,38 +147,27 @@ const getBudgetGapContext = async (
   os_type: UserPreferences['os_type'],
   brand_preference: UserPreferences['brand_preference']
 ): Promise<BudgetGapContext | null> => {
-  const result = await pool.query<{
-    name: string
-    brand_name: string
-    cheapest_price_ngn: string
-  }>(
-    `SELECT
-       p.name,
-       b.name AS brand_name,
-       MIN(pr.price_ngn)::text AS cheapest_price_ngn
-     FROM phones p
-     JOIN brands b  ON b.id  = p.brand_id
-     JOIN prices pr ON pr.phone_id = p.id
-     WHERE p.is_active = true
-       AND pr.price_ngn > 0
-       AND pr.is_valid = true
-       AND pr.store IN ('jumia', 'slot')
-       AND ($1::text = 'any' OR p.os_type = $1)
-       AND ($2::text = 'any' OR b.slug = $2)
-     GROUP BY p.id, p.name, b.name
-     ORDER BY MIN(pr.price_ngn) ASC, p.name ASC
-     LIMIT 1`,
-    [os_type, brand_preference]
+  const [cheapestPhone] = await phoneQueries.findClosestForRecommendation(
+    os_type,
+    0,
+    brand_preference,
+    1
   )
+  if (!cheapestPhone) return null
 
-  const row = result.rows[0]
-  if (!row) return null
+  const cheapestPrice = await phoneQueries.getLowestValidPrice(cheapestPhone.id)
+  if (cheapestPrice == null) return null
 
   return {
-    brand_name: row.brand_name,
-    cheapest_phone_name: row.name,
-    cheapest_price_ngn: Number(row.cheapest_price_ngn),
+    brand_name: cheapestPhone.brand_name,
+    cheapest_phone_name: cheapestPhone.name,
+    cheapest_price_ngn: cheapestPrice,
   }
+}
+
+const getAvailableBrandNames = async (): Promise<string[]> => {
+  const brands = await brandQueries.findAll()
+  return brands.map((brand) => brand.name)
 }
 
 const getCompetitionMetrics = (
@@ -442,27 +431,7 @@ const guardCandidates = async (
 const fetchLowestPriceMap = async (
   phoneIds: number[]
 ): Promise<Map<number, number>> => {
-  if (phoneIds.length === 0) return new Map()
-
-  const result = await pool.query<{ phone_id: number; lowest_price: string }>(
-    `SELECT
-       pr.phone_id,
-       MIN(pr.price_ngn)::text AS lowest_price
-     FROM prices pr
-     WHERE pr.phone_id = ANY($1::int[])
-       AND pr.price_ngn > 0
-       AND pr.is_valid = true
-       AND pr.store IN ('jumia', 'slot')
-     GROUP BY pr.phone_id`,
-    [phoneIds]
-  )
-
-  const map = new Map<number, number>()
-  for (const row of result.rows) {
-    map.set(row.phone_id, Number(row.lowest_price))
-  }
-
-  return map
+  return phoneQueries.getLowestValidPriceMap(phoneIds)
 }
 
 const filterPhonesByExplicitBudgetRange = async (
@@ -491,7 +460,18 @@ const filterPhonesByExplicitBudgetRange = async (
   })
 }
 
-const getConstrainedRecommendations = async (
+const filterPhonesByMinimumRam = (
+  phones: PhoneWithBrand[],
+  preferences: UserPreferences
+): PhoneWithBrand[] => {
+  if (preferences.min_ram_gb == null) return phones
+
+  return phones.filter((phone) => (phone.ram_gb ?? 0) >= preferences.min_ram_gb!)
+}
+
+export const rankRecommendations = scorePhones
+
+export const getClosestMatches = async (
   preferences: UserPreferences,
   budgetFloor: number
 ): Promise<ScoredPhone[]> => {
@@ -507,10 +487,13 @@ const getConstrainedRecommendations = async (
     5
   )
 
-  const guardedClosestPhones = await guardCandidates(closestPhones)
+  const guardedClosestPhones = filterPhonesByMinimumRam(
+    await guardCandidates(closestPhones),
+    preferences
+  )
   if (guardedClosestPhones.length === 0) return []
 
-  return scorePhones(guardedClosestPhones, preferences, {
+  return rankRecommendations(guardedClosestPhones, preferences, {
     constraint_mode: 'forced_brand_low_budget',
   })
 }
@@ -530,10 +513,13 @@ const getSoftFallbackRecommendations = async (
     undefined
   )
 
-  const guarded = await guardCandidates(broaderPool)
+  const guarded = filterPhonesByMinimumRam(
+    await guardCandidates(broaderPool),
+    preferences
+  )
   if (guarded.length === 0) return []
 
-  const scored = await scorePhones(guarded, preferences, {
+  const scored = await rankRecommendations(guarded, preferences, {
     constraint_mode: 'normal',
   })
 
@@ -562,6 +548,47 @@ export const getRecommendations = async (
 
   const adjustedBudget = applyBudgetTolerance(budget_max)
   const hasSpecificBrand = brand_preference !== 'any'
+
+  if (hasSpecificBrand) {
+    const requestedBrand = await brandQueries.findBySlug(brand_preference)
+
+    if (!requestedBrand) {
+      const fallbackPool = await phoneQueries.findForRecommendation(
+        os_type,
+        adjustedBudget,
+        undefined,
+        budget_min
+      )
+      const guardedFallbackPool = filterPhonesByMinimumRam(
+        await guardCandidates(fallbackPool),
+        preferences
+      )
+      const fallbackRecommendations = await rankRecommendations(
+        guardedFallbackPool,
+        {
+          ...preferences,
+          brand_preference: 'any',
+        },
+        { constraint_mode: 'normal' }
+      )
+
+      return {
+        recommendations: fallbackRecommendations.slice(0, 5),
+        preferences,
+        brand_catalog_gap: {
+          requested_brand:
+            preferences.requested_brand_name ?? brand_preference,
+          available_brands: await getAvailableBrandNames(),
+        },
+        recommendation_meta: {
+          constraint_mode: 'normal',
+          recommendation_type: 'soft_fit',
+          confidence: 'low',
+        },
+      }
+    }
+  }
+
   const isFloorSearch =
     typeof budget_min === 'number' && !preferences.is_approximate
   const canUseConstrainedFallback = hasSpecificBrand && !isFloorSearch
@@ -573,7 +600,10 @@ export const getRecommendations = async (
     budget_min
   )
 
-  const guardedEligiblePhones = await guardCandidates(rawEligiblePhones)
+  const guardedEligiblePhones = filterPhonesByMinimumRam(
+    await guardCandidates(rawEligiblePhones),
+    preferences
+  )
   const strictlyEligiblePhones = await filterPhonesByExplicitBudgetRange(
     guardedEligiblePhones,
     preferences
@@ -584,7 +614,7 @@ export const getRecommendations = async (
       ? strictlyEligiblePhones
       : guardedEligiblePhones
 
-  const normalRecommendations = await scorePhones(scoringPool, preferences, {
+  const normalRecommendations = await rankRecommendations(scoringPool, preferences, {
     constraint_mode: 'normal',
   })
 
@@ -620,7 +650,7 @@ export const getRecommendations = async (
   }
 
   if (canUseConstrainedFallback) {
-    const constrainedRecommendations = await getConstrainedRecommendations(
+    const constrainedRecommendations = await getClosestMatches(
       preferences,
       adjustedBudget
     )

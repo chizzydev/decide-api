@@ -8,7 +8,6 @@ import { AnalyzeInput } from '../validators/analyzeValidator'
 import { CompareInput } from '../validators/compareValidator'
 import { AgentIntent } from './agentIntentService'
 
-const DEFAULT_BUDGET = 300000
 const OPEN_ENDED_BUDGET_CAP = 10_000_000
 
 const usageMap: Record<string, UsageType> = {
@@ -33,22 +32,6 @@ const usageMap: Record<string, UsageType> = {
   premium: 'flex',
   luxury: 'flex',
   aesthetic: 'flex',
-}
-
-const brandMap: Record<string, BrandPreference> = {
-  samsung: 'samsung',
-  apple: 'apple',
-  iphone: 'apple',
-  tecno: 'tecno',
-  infinix: 'infinix',
-  xiaomi: 'xiaomi',
-  redmi: 'xiaomi',
-  poco: 'xiaomi',
-  google: 'google',
-  pixel: 'google',
-  oneplus: 'oneplus',
-  itel: 'itel',
-  realme: 'realme',
 }
 
 const usagePriorityProfiles: Record<UsageType, UserPreferences['priorities']> = {
@@ -84,8 +67,7 @@ const resolveUsage = (input?: string): UsageType => {
 
 const resolveBrand = (input?: string): BrandPreference => {
   if (!input) return 'any'
-  const key = input.toLowerCase().trim()
-  return brandMap[key] ?? 'any'
+  return input.toLowerCase().trim().replace(/[^a-z0-9-]+/g, '-')
 }
 
 const resolveOsType = (
@@ -115,16 +97,16 @@ const resolveRecommendBudgets = (
   const hasMax = typeof intent.budget_max === 'number'
   const hasTarget = typeof intent.target_budget === 'number'
 
- if (intent.is_approximate && intent.target_budget != null) {
-  const targetBudget = intent.target_budget
+  if (intent.is_approximate && intent.target_budget != null) {
+    const targetBudget = intent.target_budget
 
-  return {
-    budget_min: undefined,
-    budget_max: Math.round(targetBudget * 1.18),
-    target_budget: targetBudget,
-    is_approximate: true,
+    return {
+      budget_min: undefined,
+      budget_max: Math.round(targetBudget * 1.18),
+      target_budget: targetBudget,
+      is_approximate: true,
+    }
   }
-}
 
   if (hasMin && hasMax) {
     const min = Math.min(intent.budget_min!, intent.budget_max!)
@@ -157,8 +139,8 @@ const resolveRecommendBudgets = (
 
   return {
     budget_min: undefined,
-    budget_max: DEFAULT_BUDGET,
-    target_budget: DEFAULT_BUDGET,
+    budget_max: OPEN_ENDED_BUDGET_CAP,
+    target_budget: undefined,
     is_approximate: false,
   }
 }
@@ -178,10 +160,12 @@ export const mapToRecommendInput = (
   return {
     os_type: resolveOsType(intent.os_type),
     brand_preference: resolveBrand(intent.brand_preference),
+    requested_brand_name: intent.requested_brand_name,
     budget_min,
     budget_max,
     target_budget,
     is_approximate,
+    min_ram_gb: intent.min_ram_gb,
     usage_type: usage,
     priorities: buildPriorities(usage, intent.priorities),
     ranking_mode: resolveRankingMode(intent.ranking_mode),

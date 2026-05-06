@@ -55,13 +55,21 @@ const buildPriceText = (phone: PhoneDetail): string => {
 }
 
 const buildAmbiguousResponse = (
-  resolution: Extract<PhoneResolutionResult, { status: 'ambiguous' }>
+  resolution: Extract<PhoneResolutionResult, { status: 'ambiguous' }>,
+  sourceMode: 'lookup' | 'analyze' | 'price' | 'compare',
+  context?: {
+    target?: 'phone_a' | 'phone_b'
+    phone_a?: string
+    phone_b?: string
+  }
 ) => ({
-  success: false,
+  success: true,
   message: `I found multiple close matches for "${resolution.query}". Please choose one.`,
   data: {
     mode: 'ambiguous',
+    source_mode: sourceMode,
     query: resolution.query,
+    ...context,
     candidates: resolution.candidates.map((candidate) => ({
       id: candidate.id,
       name: candidate.name,
@@ -73,7 +81,8 @@ const buildAmbiguousResponse = (
 
 const handleSinglePhoneResolution = async (
   rawName: string,
-  res: Response
+  res: Response,
+  sourceMode: 'lookup' | 'analyze' | 'price'
 ): Promise<PhoneDetail | null> => {
   const resolution = await phoneQueries.resolvePhoneMatch(rawName)
 
@@ -82,7 +91,7 @@ const handleSinglePhoneResolution = async (
   }
 
   if (resolution.status === 'ambiguous') {
-    res.status(409).json(buildAmbiguousResponse(resolution))
+    res.status(200).json(buildAmbiguousResponse(resolution, sourceMode))
     return null
   }
 
@@ -101,7 +110,11 @@ const handleSinglePhoneResolution = async (
 const handleComparePhoneResolution = async (
   rawName: string,
   res: Response,
-  label: 'phone_a' | 'phone_b'
+  label: 'phone_a' | 'phone_b',
+  context: {
+    phone_a: string
+    phone_b: string
+  }
 ): Promise<PhoneDetail | null> => {
   const resolution = await phoneQueries.resolvePhoneMatch(rawName)
 
@@ -110,21 +123,12 @@ const handleComparePhoneResolution = async (
   }
 
   if (resolution.status === 'ambiguous') {
-    res.status(409).json({
-      success: false,
-      message: `I found multiple close matches for ${label.replace('_', ' ')} "${resolution.query}". Please choose one.`,
-      data: {
-        mode: 'ambiguous',
+    res.status(200).json(
+      buildAmbiguousResponse(resolution, 'compare', {
         target: label,
-        query: resolution.query,
-        candidates: resolution.candidates.map((candidate) => ({
-          id: candidate.id,
-          name: candidate.name,
-          slug: candidate.slug,
-          brand_name: candidate.brand_name,
-        })),
-      },
-    })
+        ...context,
+      })
+    )
     return null
   }
 
@@ -181,7 +185,7 @@ export const decideAgent = async (
 
   // LOOKUP
   if (intent.mode === 'lookup') {
-    const phone = await handleSinglePhoneResolution(intent.phone_name, res)
+    const phone = await handleSinglePhoneResolution(intent.phone_name, res, 'lookup')
     if (!phone) return
 
     const presentation = formatAgentPresentation({
@@ -213,7 +217,7 @@ export const decideAgent = async (
 
   // ANALYZE
   if (intent.mode === 'analyze') {
-    const phone = await handleSinglePhoneResolution(intent.phone_name, res)
+    const phone = await handleSinglePhoneResolution(intent.phone_name, res, 'analyze')
     if (!phone) return
 
     const hasAnalysisContext =
@@ -292,7 +296,7 @@ export const decideAgent = async (
 
   // PRICE
   if (intent.mode === 'price') {
-    const phone = await handleSinglePhoneResolution(intent.phone_name, res)
+    const phone = await handleSinglePhoneResolution(intent.phone_name, res, 'price')
     if (!phone) return
 
     const presentation = formatAgentPresentation({
@@ -333,10 +337,25 @@ export const decideAgent = async (
   }
 
   // COMPARE
-  const phoneA = await handleComparePhoneResolution(intent.phone_a, res, 'phone_a')
+  const compareContext = {
+    phone_a: intent.phone_a,
+    phone_b: intent.phone_b,
+  }
+
+  const phoneA = await handleComparePhoneResolution(
+    intent.phone_a,
+    res,
+    'phone_a',
+    compareContext
+  )
   if (!phoneA) return
 
-  const phoneB = await handleComparePhoneResolution(intent.phone_b, res, 'phone_b')
+  const phoneB = await handleComparePhoneResolution(
+    intent.phone_b,
+    res,
+    'phone_b',
+    compareContext
+  )
   if (!phoneB) return
 
   if (phoneA.slug === phoneB.slug) {

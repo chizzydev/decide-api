@@ -1,3 +1,6 @@
+import { brandQueries } from '../db/queries/brandQueries'
+import { Brand } from '../types'
+
 export type AgentPriority = 'battery' | 'camera' | 'performance' | 'build'
 export type AgentRankingMode = 'best' | 'balanced' | 'value' | 'premium'
 
@@ -6,10 +9,12 @@ export type AgentIntent =
       mode: 'recommend'
       os_type?: 'android' | 'ios'
       brand_preference?: string
+      requested_brand_name?: string
       budget_min?: number
       budget_max?: number
       target_budget?: number
       is_approximate?: boolean
+      min_ram_gb?: number
       usage_type?: string
       priorities?: AgentPriority[]
       ranking_mode: AgentRankingMode
@@ -41,6 +46,7 @@ const COMPARE_SEPARATORS = [
   /\s+vs\.?\s+/i,
   /\s+versus\s+/i,
   /\s+against\s+/i,
+  /\s+compared\s+to\s+/i,
 ]
 
 const ANALYZE_PREFIX_PATTERNS = [
@@ -143,17 +149,131 @@ const PRIORITY_KEYWORDS: Array<{ key: AgentPriority; patterns: RegExp[] }> = [
   },
 ]
 
-const BRAND_PATTERNS: Array<{ brand: string; patterns: RegExp[] }> = [
-  { brand: 'apple', patterns: [/\bapple\b/i, /\biphone\b/i] },
-  { brand: 'samsung', patterns: [/\bsamsung\b/i, /\bgalaxy\b/i] },
-  { brand: 'xiaomi', patterns: [/\bxiaomi\b/i, /\bredmi\b/i, /\bpoco\b/i] },
-  { brand: 'google', patterns: [/\bgoogle\b/i, /\bpixel\b/i] },
-  { brand: 'oneplus', patterns: [/\boneplus\b/i] },
-  { brand: 'tecno', patterns: [/\btecno\b/i] },
-  { brand: 'infinix', patterns: [/\binfinix\b/i] },
-  { brand: 'itel', patterns: [/\bitel\b/i] },
-  { brand: 'realme', patterns: [/\brealme\b/i] },
+type AgentBrandCatalogItem = Pick<Brand, 'name' | 'slug' | 'os_type'>
+
+const BRAND_CATALOG_CACHE_MS = 60_000
+
+const FALLBACK_BRAND_CATALOG: AgentBrandCatalogItem[] = [
+  { name: 'Apple', slug: 'apple', os_type: 'ios' },
+  { name: 'Google', slug: 'google', os_type: 'android' },
+  { name: 'Honor', slug: 'honor', os_type: 'android' },
+  { name: 'Huawei', slug: 'huawei', os_type: 'android' },
+  { name: 'Infinix', slug: 'infinix', os_type: 'android' },
+  { name: 'Itel', slug: 'itel', os_type: 'android' },
+  { name: 'Nokia', slug: 'nokia', os_type: 'android' },
+  { name: 'OnePlus', slug: 'oneplus', os_type: 'android' },
+  { name: 'Oppo', slug: 'oppo', os_type: 'android' },
+  { name: 'Realme', slug: 'realme', os_type: 'android' },
+  { name: 'Samsung', slug: 'samsung', os_type: 'android' },
+  { name: 'Tecno', slug: 'tecno', os_type: 'android' },
+  { name: 'Vivo', slug: 'vivo', os_type: 'android' },
+  { name: 'Xiaomi', slug: 'xiaomi', os_type: 'android' },
 ]
+
+const BRAND_ALIASES: Record<string, string[]> = {
+  apple: ['iphone', 'ios'],
+  google: ['pixel', 'google pixel'],
+  huawei: [],
+  honor: [],
+  infinix: ['infinity'],
+  itel: ['itel mobile'],
+  nokia: ['hmd'],
+  oneplus: ['one plus'],
+  oppo: [],
+  realme: ['real me'],
+  samsung: ['galaxy'],
+  tecno: ['techno'],
+  vivo: [],
+  xiaomi: ['redmi', 'poco', 'mi'],
+}
+
+let brandCatalogCache:
+  | {
+      expiresAt: number
+      brands: AgentBrandCatalogItem[]
+    }
+  | null = null
+
+const normalizeSearchText = (value: string): string =>
+  normalizeWhitespace(
+    value
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, ' ')
+  )
+
+const escapeRegex = (value: string): string =>
+  value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+
+const buildBrandTerms = (brand: AgentBrandCatalogItem): string[] => {
+  const terms = new Set<string>([
+    brand.slug,
+    brand.name,
+    ...(BRAND_ALIASES[brand.slug] ?? []),
+  ])
+
+  return Array.from(terms)
+    .map(normalizeSearchText)
+    .filter(Boolean)
+    .sort((a, b) => b.length - a.length)
+}
+
+const getFallbackBrandCatalog = (): AgentBrandCatalogItem[] =>
+  [...FALLBACK_BRAND_CATALOG]
+
+const getActiveBrandCatalog = async (): Promise<AgentBrandCatalogItem[]> => {
+  const now = Date.now()
+
+  if (brandCatalogCache && brandCatalogCache.expiresAt > now) {
+    return brandCatalogCache.brands
+  }
+
+  try {
+    const brands = await brandQueries.findAll()
+    const activeBrands = brands.map(({ name, slug, os_type }) => ({
+      name,
+      slug,
+      os_type,
+    }))
+
+    brandCatalogCache = {
+      expiresAt: now + BRAND_CATALOG_CACHE_MS,
+      brands: activeBrands.length > 0 ? activeBrands : getFallbackBrandCatalog(),
+    }
+  } catch {
+    brandCatalogCache = {
+      expiresAt: now + BRAND_CATALOG_CACHE_MS,
+      brands: getFallbackBrandCatalog(),
+    }
+  }
+
+  return brandCatalogCache.brands
+}
+
+export const normalizeBrand = (
+  value: string | undefined,
+  brands: AgentBrandCatalogItem[] = getFallbackBrandCatalog()
+): string | undefined => {
+  if (!value) return undefined
+
+  const searchText = normalizeSearchText(value)
+  if (!searchText) return undefined
+
+  for (const brand of brands) {
+    for (const term of buildBrandTerms(brand)) {
+      const pattern = new RegExp(`(^|\\s)${escapeRegex(term)}(?=\\s|$)`, 'i')
+      if (pattern.test(searchText)) {
+        return brand.slug
+      }
+    }
+  }
+
+  return undefined
+}
+
+export const extractBrandFromQuery = (
+  text: string,
+  brands: AgentBrandCatalogItem[] = getFallbackBrandCatalog()
+): string | undefined => normalizeBrand(text, brands)
 
 const NUMBER_WORDS: Record<string, number> = {
   zero: 0,
@@ -442,7 +562,7 @@ function extractAmountFragments(
       if (!raw || start < 0) continue
 
       const value = parseBudgetExpression(raw)
-      if (value == null || value < 20_000) continue
+      if (value == null || value < 1_000) continue
 
       const key = `${start}:${raw.toLowerCase()}`
       if (seen.has(key)) continue
@@ -513,11 +633,14 @@ function looksLikeRecommendation(text: string): boolean {
     /\babout\s+[a-z0-9₦,\.\-\s]+/i.test(text) ||
     /\bclose to\s+[a-z0-9₦,\.\-\s]+/i.test(text) ||
     /\bnear\s+[a-z0-9₦,\.\-\s]+/i.test(text) ||
-    /\bphone\s+\d/i.test(text)
+    /\bphone\s+\d/i.test(text) ||
+    /\bcheapest\b/i.test(text) ||
+    /\baffordable\b/i.test(text) ||
+    /\b\d{1,2}\s*gb\s+(?:ram|memory)\b/i.test(text)
   )
 }
 
-function extractBudgetRange(text: string): BudgetRange {
+export function extractBudgetFromQuery(text: string): BudgetRange {
   const normalized = normalizeWhitespace(text.toLowerCase())
   const normalizedWithoutCurrency = stripCurrencyWords(normalized)
 
@@ -614,17 +737,8 @@ function extractBudgetRange(text: string): BudgetRange {
 }
 
 function extractBudget(text: string): number | undefined {
-  const range = extractBudgetRange(text)
+  const range = extractBudgetFromQuery(text)
   return range.target_budget ?? range.budget_max ?? range.budget_min
-}
-
-function extractBrand(text: string): string | undefined {
-  for (const entry of BRAND_PATTERNS) {
-    if (entry.patterns.some((pattern) => pattern.test(text))) {
-      return entry.brand
-    }
-  }
-  return undefined
 }
 
 function extractOsType(
@@ -857,6 +971,35 @@ function trySplitCompareTargets(text: string): [string, string] | null {
     }
   }
 
+  if (stripped !== text) {
+    const parts = stripped
+      .split(/\s+(?:and|or)\s+/i)
+      .map(stripTrailingCompareContext)
+      .filter(Boolean)
+
+    if (parts.length === 2) {
+      return [parts[0], parts[1]]
+    }
+  }
+
+  const naturalComparePatterns = [
+    /^(?:which|what)\s+(?:one\s+)?(?:is\s+)?better[,:\s]+(.+?)\s+(?:or|and)\s+(.+)$/i,
+    /^between\s+(.+?)\s+(?:and|or)\s+(.+?)(?:,?\s+which\s+(?:one\s+)?(?:is\s+)?better)?$/i,
+    /^(.+?)\s+or\s+(.+?)(?:,?\s+which\s+(?:one\s+)?(?:is\s+)?better)?$/i,
+  ]
+
+  for (const pattern of naturalComparePatterns) {
+    const match = stripped.match(pattern)
+    if (!match?.[1] || !match?.[2]) continue
+
+    const phoneA = stripTrailingCompareContext(match[1])
+    const phoneB = stripTrailingCompareContext(match[2])
+
+    if (phoneA && phoneB) {
+      return [phoneA, phoneB]
+    }
+  }
+
   return null
 }
 
@@ -865,7 +1008,10 @@ function looksLikeCompare(text: string): boolean {
     /\bcompare\b/i.test(text) ||
     /\bvs\b/i.test(text) ||
     /\bversus\b/i.test(text) ||
-    /\bagainst\b/i.test(text)
+    /\bagainst\b/i.test(text) ||
+    /\bcompared\s+to\b/i.test(text) ||
+    /\bwhich\s+(?:one\s+)?(?:is\s+)?better\b/i.test(text) ||
+    /\bbetween\b.+\b(?:and|or)\b.+\bwhich\s+(?:one\s+)?(?:is\s+)?better\b/i.test(text)
   )
 }
 
@@ -895,7 +1041,31 @@ function looksLikePrice(text: string): boolean {
   )
 }
 
-function looksLikePhoneName(text: string): boolean {
+function extractMinRamGb(text: string): number | undefined {
+  const match = normalizeSearchText(text).match(/\b(\d{1,2})\s*gb\s+(?:ram|memory)\b/)
+  if (!match?.[1]) return undefined
+
+  const ram = Number(match[1])
+  if (!Number.isInteger(ram) || ram <= 0 || ram > 32) return undefined
+  return ram
+}
+
+export const detectIntent = (
+  text: string,
+  brands: AgentBrandCatalogItem[] = getFallbackBrandCatalog()
+): AgentIntent['mode'] => {
+  if (looksLikeCompare(text) && trySplitCompareTargets(text)) return 'compare'
+  if (looksLikeAnalyze(text)) return 'analyze'
+  if (looksLikePrice(text)) return 'price'
+  if (looksLikeRecommendation(text)) return 'recommend'
+  if (looksLikePhoneName(text, brands)) return 'lookup'
+  return 'recommend'
+}
+
+function looksLikePhoneName(
+  text: string,
+  brands: AgentBrandCatalogItem[] = getFallbackBrandCatalog()
+): boolean {
   const normalized = normalizeWhitespace(text).toLowerCase()
   if (!normalized) return false
 
@@ -914,7 +1084,7 @@ function looksLikePhoneName(text: string): boolean {
     return true
   }
 
-  if (extractBrand(normalized) && wordCount <= 4) {
+  if (extractBrandFromQuery(normalized, brands) && wordCount <= 4) {
     return true
   }
 
@@ -974,13 +1144,21 @@ export const extractAgentIntent = async (
     budget_max,
     target_budget,
     is_approximate,
-  } = extractBudgetRange(text)
+  } = extractBudgetFromQuery(text)
 
   const budget = extractBudget(text)
-  const brand = extractBrand(text)
+  const brands = await getActiveBrandCatalog()
+  const activeBrand = extractBrandFromQuery(text, brands)
+  const knownBrand = activeBrand ?? extractBrandFromQuery(text, getFallbackBrandCatalog())
+  const brand = activeBrand ?? knownBrand
+  const requestedBrandName =
+    brand && !brands.some((catalogBrand) => catalogBrand.slug === brand)
+      ? getFallbackBrandCatalog().find((catalogBrand) => catalogBrand.slug === brand)?.name ?? brand
+      : undefined
   const osType = extractOsType(text, brand)
   const usageSignals = detectUsageSignals(text)
   const usageType = resolveUsageTypeFromSignals(usageSignals)
+  const minRamGb = extractMinRamGb(text)
   const explicitPriorities = extractPriorities(text)
   const implicitPriorities = extractImplicitPriorities(usageSignals)
   const priorities = mergePriorities(explicitPriorities, implicitPriorities)
@@ -1022,10 +1200,12 @@ export const extractAgentIntent = async (
       mode: 'recommend',
       os_type: osType,
       brand_preference: brand,
+      requested_brand_name: requestedBrandName,
       budget_min,
       budget_max,
       target_budget,
       is_approximate,
+      min_ram_gb: minRamGb,
       usage_type: usageType,
       priorities,
       ranking_mode: rankingMode,
@@ -1033,7 +1213,7 @@ export const extractAgentIntent = async (
     }
   }
 
-  if (looksLikePhoneName(text)) {
+  if (looksLikePhoneName(text, brands)) {
     return {
       mode: 'lookup',
       phone_name: text,
@@ -1044,10 +1224,12 @@ export const extractAgentIntent = async (
     mode: 'recommend',
     os_type: osType,
     brand_preference: brand,
+    requested_brand_name: requestedBrandName,
     budget_min,
     budget_max,
     target_budget,
     is_approximate,
+    min_ram_gb: minRamGb,
     usage_type: usageType,
     priorities,
     ranking_mode: rankingMode,

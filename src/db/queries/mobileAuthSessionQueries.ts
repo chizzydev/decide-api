@@ -81,21 +81,20 @@ export const mobileAuthSessionQueries = {
       .filter((row): row is MobileAuthSession => row !== null)
   },
 
-  rotate: async (
+  extend: async (
     id: string,
-    refreshTokenHash: string,
     expiresAt: Date
   ): Promise<MobileAuthSession | null> => {
     const result = await pool.query<MobileAuthSession>(
       `UPDATE mobile_auth_sessions
-       SET refresh_token_hash = $2,
-           expires_at = $3,
+       SET expires_at = $2,
            last_used_at = NOW(),
            updated_at = NOW()
        WHERE id = $1
          AND revoked_at IS NULL
+         AND expires_at > NOW()
        RETURNING *`,
-      [id, refreshTokenHash, expiresAt]
+      [id, expiresAt]
     )
 
     return ensureSessionId(result.rows[0] ?? null)

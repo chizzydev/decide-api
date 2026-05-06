@@ -5,6 +5,7 @@
 
 import cron from 'node-cron'
 import { runPriceSync }    from './priceSync'
+import { runMarketplaceSync } from './marketplaceSync'
 import { runAlertChecker } from './alertChecker'
 import { runDataSync }     from './dataSync'
 
@@ -41,8 +42,12 @@ export const startJobs = (): void => {
   // 0 */6 * * * = at minute 0 of every 6th hour
   schedule('0 */6 * * *', 'priceSync', runPriceSync)
 
+  // Marketplace sync runs after trusted stores, but stays a separate lane.
+  // Jiji is not trusted retail truth, yet it should update as a normal market feed.
+  schedule('15 */6 * * *', 'marketplaceSync', runMarketplaceSync)
+
   // Alert checker — runs 30 minutes after every price sync
-  // This gap ensures prices are updated before alerts are checked
+  // This gap ensures trusted and marketplace prices are updated before alerts are checked
   // 30 */6 * * * = at minute 30 of every 6th hour
   schedule('30 */6 * * *', 'alertChecker', runAlertChecker)
 

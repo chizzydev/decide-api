@@ -10,6 +10,7 @@ export const BRAND_TOKENS = [
   'google',
   'pixel',
   'oppo',
+  'vivo',
   'xiaomi',
   'redmi',
   'tecno',
@@ -52,6 +53,11 @@ const PHONE_SERIES_TOKENS = new Set([
   'find',
   'pad',
   'tab',
+])
+
+const COLLAPSIBLE_DUPLICATE_IDENTITY_TOKENS = new Set<string>([
+  ...BRAND_TOKENS,
+  ...PHONE_SERIES_TOKENS,
 ])
 
 const NON_PHONE_LEAD_WORDS = new Set([
@@ -182,14 +188,48 @@ const DANGEROUS_EXTRA_VARIANT_TOKENS = new Set([
 ])
 
 const NETWORK_TOKENS = new Set(['3g', '4g', '5g'])
+const SPEC_CONTEXT_TOKENS = new Set([
+  'glass',
+  'gorilla',
+  'curved',
+  'amoled',
+  'oled',
+  'lcd',
+  'display',
+  'screen',
+  'protector',
+  'camera',
+  'battery',
+  'mah',
+  'ram',
+  'rom',
+  'storage',
+  'inch',
+  'inches',
+])
 const ORDERED_CORE_CHECK_LIMIT = 3
 
-const stripSpecPlusNotation = (value: string): string =>
-  value
+const stripSpecPlusNotation = (value: string): string => {
+  let normalized = value
     .replace(/(\d+\s*(?:gb|mb|tb))\s*\+\s*(\d+\s*(?:gb|mb|tb))/gi, '$1 $2')
     .replace(/(\d+)\s*\+\s*(\d+\s*(?:gb|mb|tb))/gi, '$1 $2')
     .replace(/(\d+\s*(?:gb|mb|tb))\s*\+\s*(\d+)/gi, '$1 $2')
     .replace(/(\d+)\s*\+\s*(\d+)/gi, '$1 $2')
+    .replace(/\+\s*(ram|rom|storage|memory)\b/gi, ' $1 ')
+    .replace(/\b(ram|rom|storage|memory)\s*\+/gi, '$1 ')
+
+  // Collapse camera/spec chains like "50MP+2MP+2MP" without touching model names like "Pro+".
+  const specPlusPattern =
+    /(\d+(?:\.\d+)?\s*(?:gb|mb|tb|mp|mah|hz|w))\s*\+\s*(\d+(?:\.\d+)?\s*(?:gb|mb|tb|mp|mah|hz|w))/gi
+
+  let previous = ''
+  while (normalized !== previous) {
+    previous = normalized
+    normalized = normalized.replace(specPlusPattern, '$1 $2')
+  }
+
+  return normalized
+}
 
 export const normalizeText = (value: string): string =>
   stripSpecPlusNotation(value)
@@ -208,11 +248,34 @@ export const normalizeText = (value: string): string =>
     .replace(/\s+/g, ' ')
     .trim()
 
+const collapseAdjacentDuplicateIdentityTokens = (tokens: string[]): string[] => {
+  const collapsed: string[] = []
+
+  for (const token of tokens) {
+    const previous = collapsed[collapsed.length - 1]
+
+    // Jumia occasionally repeats brand/family tokens in catalog titles
+    // like "Google Pixel Pixel 9 Pro"; collapse only the safe identity words.
+    if (
+      previous === token &&
+      COLLAPSIBLE_DUPLICATE_IDENTITY_TOKENS.has(token)
+    ) {
+      continue
+    }
+
+    collapsed.push(token)
+  }
+
+  return collapsed
+}
+
 export const tokenize = (value: string): string[] =>
-  normalizeText(value)
-    .split(' ')
-    .map((part) => part.trim())
-    .filter(Boolean)
+  collapseAdjacentDuplicateIdentityTokens(
+    normalizeText(value)
+      .split(' ')
+      .map((part) => part.trim())
+      .filter(Boolean)
+  )
 
 const escapeRegex = (value: string): string =>
   value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
@@ -299,11 +362,21 @@ const getModelIdentityTokens = (tokens: string[]): string[] =>
   })
 
 const getDangerousExtraTokens = (tokens: string[]): string[] =>
-  tokens.filter((token) => {
+  tokens.filter((token, index) => {
     if (NETWORK_TOKENS.has(token)) return false
     if (STORAGE_TOKENS.has(token)) return false
     if (DANGEROUS_EXTRA_VARIANT_TOKENS.has(token)) return true
-    if (/^\d+[a-z]$/i.test(token) && !NETWORK_TOKENS.has(token)) return true
+    if (/^[a-z]\d+[a-z]?$/i.test(token)) return true
+    if (/^\d+[a-z]$/i.test(token) && !NETWORK_TOKENS.has(token)) {
+      const prev = tokens[index - 1] ?? ''
+      const next = tokens[index + 1] ?? ''
+
+      if (SPEC_CONTEXT_TOKENS.has(prev) || SPEC_CONTEXT_TOKENS.has(next)) {
+        return false
+      }
+
+      return true
+    }
     return false
   })
 
@@ -543,6 +616,14 @@ export const scoreNameMatch = (
 
   const searchTokens = tokenize(search)
   const resultTokens = tokenize(result)
+  const searchHardSuffixes = getHardSuffixes(searchTokens)
+  const resultHardSuffixes = getHardSuffixes(resultTokens)
+
+  for (const suffix of resultHardSuffixes) {
+    if (!searchHardSuffixes.includes(suffix)) {
+      return -150
+    }
+  }
 
   let score = 0
 

@@ -258,14 +258,22 @@ export const mobileAuthService = {
     }
 
     const publicUser = userQueries.toPublic(user)
-    const newRefreshToken = createRefreshToken()
     const refreshTokenExpiresAt = new Date(Date.now() + REFRESH_TOKEN_TTL_MS)
 
-    await mobileAuthSessionQueries.rotate(
+    const extendedSession = await mobileAuthSessionQueries.extend(
       session.id,
-      hashRefreshToken(newRefreshToken),
       refreshTokenExpiresAt
     )
+
+    if (!extendedSession) {
+      auditLogger.warn('mobile_auth.refresh_rejected', {
+        ...context,
+        session_id: session.id,
+        user_id: publicUser.id,
+        reason: 'invalid_or_expired_refresh_token',
+      })
+      throw new AppError('Refresh token is invalid or has expired.', 401)
+    }
 
     auditLogger.info('mobile_auth.session_refreshed', {
       ...context,
@@ -283,7 +291,7 @@ export const mobileAuthService = {
     return {
       user: publicUser,
       access_token: accessToken,
-      refresh_token: newRefreshToken,
+      refresh_token: refreshToken,
       access_token_expires_at: accessTokenExpiresAt.toISOString(),
       refresh_token_expires_at: refreshTokenExpiresAt.toISOString(),
     }

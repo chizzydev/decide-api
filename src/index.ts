@@ -2,6 +2,7 @@
 // Express app entry point.
 
 import 'dotenv/config'
+import { setupSentryExpressErrorHandler } from './config/sentry'
 import express, { Express, Request, Response } from 'express'
 import cors from 'cors'
 import helmet from 'helmet'
@@ -77,7 +78,7 @@ const buildResetHandoffHtml = (token: string | null): string => {
 
 app.use(helmet())
 app.use(cors(corsOptions))
-app.use(express.json())
+app.use(express.json({ limit: '12mb' }))
 
 if (env.NODE_ENV === 'development') {
   app.use(requestLogger)
@@ -98,6 +99,7 @@ app.get('/reset-password', (req: Request, res: Response) => {
 
 app.use('/api/v1', router)
 
+setupSentryExpressErrorHandler(app)
 app.use(notFound)
 app.use(errorHandler)
 

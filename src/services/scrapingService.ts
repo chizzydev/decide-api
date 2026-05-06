@@ -16,6 +16,10 @@ import {
   scoreNameMatch,
   BRAND_TOKENS,
 } from '../utils/phoneNameMatching'
+import {
+  derivePhoneSearchTerms,
+  getPhoneSearchTerms,
+} from './phoneSearchAliasService'
 
 // ── Types ──────────────────────────────────────────────────────────────────
 
@@ -23,6 +27,11 @@ interface ScrapedPrice {
   price_ngn: number
   url: string | null
   in_stock: boolean
+  product_name?: string
+  variant_id?: number | null
+  variant_label?: string | null
+  variant_ram_gb?: number | null
+  variant_storage_gb?: number | null
 }
 
 type StoreName = 'jumia' | 'slot'
@@ -56,6 +65,30 @@ interface ValidatedCandidate extends Candidate {
   pageNames: string[]
 }
 
+interface PhoneVariantRow {
+  id: number
+  label: string
+  ram_gb: number | null
+  storage_gb: number | null
+  is_default: boolean
+}
+
+interface PhoneContext {
+  phoneName: string
+  variants: PhoneVariantRow[]
+  priceSearchTerms: string[]
+}
+
+class StoreFetchError extends Error {
+  constructor(
+    public readonly store: StoreName,
+    public readonly reason: string
+  ) {
+    super(reason)
+    this.name = 'StoreFetchError'
+  }
+}
+
 // ── HTTP client ────────────────────────────────────────────────────────────
 
 const USER_AGENTS = [
@@ -70,6 +103,26 @@ const httpClient: AxiosInstance = axios.create({
   timeout: 15000,
   maxRedirects: 5,
 })
+
+const isTransportFailure = (error: unknown): boolean => {
+  const candidate = error as {
+    code?: string
+    message?: string
+    response?: unknown
+  }
+
+  if (candidate?.response) return false
+
+  const code = (candidate?.code ?? '').toUpperCase()
+  if (['ECONNREFUSED', 'ECONNRESET', 'ETIMEDOUT', 'ENOTFOUND', 'EAI_AGAIN'].includes(code)) {
+    return true
+  }
+
+  const message = candidate?.message ?? ''
+  return /ECONNREFUSED|ECONNRESET|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|timeout|socket hang up/i.test(
+    message
+  )
+}
 
 // ── Brand-aware price floors ───────────────────────────────────────────────
 
@@ -193,14 +246,139 @@ const getPriceFloor = (phoneName: string): number => {
   return DEFAULT_PRICE_FLOOR
 }
 
+const formatVariantLabel = (
+  storage_gb: number | null,
+  ram_gb: number | null
+): string | null => {
+  if (storage_gb && ram_gb) return `${storage_gb}GB / ${ram_gb}GB RAM`
+  if (storage_gb) return `${storage_gb}GB`
+  if (ram_gb) return `${ram_gb}GB RAM`
+  return null
+}
+
+const extractVariantNumbers = (
+  value: string
+): { ram_gb: number | null; storage_gb: number | null } => {
+  const normalized = value.toLowerCase()
+  const ramMatch = normalized.match(/\b(\d{1,2})\s*gb\s*(?:ram|memory)\b/)
+
+  const sizeMatches = Array.from(normalized.matchAll(/\b(\d{1,4})\s*(tb|gb)\b/g)).map(
+    (match) => {
+      const raw = Number(match[1])
+      const size = match[2] === 'tb' ? raw * 1024 : raw
+      const start = match.index ?? 0
+      const context = normalized.slice(Math.max(0, start - 8), start + 24)
+
+      return { size, context }
+    }
+  )
+
+  const ram_gb = ramMatch ? Number(ramMatch[1]) : null
+
+  const storageCandidate = sizeMatches
+    .filter(({ size, context }) => {
+      if (ram_gb != null && size === ram_gb && context.includes('ram')) {
+        return false
+      }
+
+      return (
+        context.includes('rom') ||
+        context.includes('storage') ||
+        context.includes('internal') ||
+        size >= 32
+      )
+    })
+    .sort((left, right) => right.size - left.size)[0]
+
+  return {
+    ram_gb,
+    storage_gb: storageCandidate?.size ?? null,
+  }
+}
+
+const resolveVariantForListing = (
+  variants: PhoneVariantRow[],
+  listingText: string
+): PhoneVariantRow | null => {
+  if (variants.length === 0) return null
+
+  const parsed = extractVariantNumbers(listingText)
+  const defaultVariant = variants.find((variant) => variant.is_default) ?? variants[0]
+  const hasParsedVariantSignal = parsed.ram_gb != null || parsed.storage_gb != null
+
+  if (!hasParsedVariantSignal) {
+    return defaultVariant
+  }
+
+  const variantMatchesParsedNumbers = (variant: PhoneVariantRow): boolean => {
+    if (parsed.storage_gb != null) {
+      if (variant.storage_gb == null || variant.storage_gb !== parsed.storage_gb) {
+        return false
+      }
+    }
+
+    if (parsed.ram_gb != null) {
+      if (variant.ram_gb == null || variant.ram_gb !== parsed.ram_gb) {
+        return false
+      }
+    }
+
+    return true
+  }
+
+  if (variants.length === 1) {
+    return variantMatchesParsedNumbers(variants[0]) ? variants[0] : null
+  }
+
+  const ranked = variants
+    .map((variant) => {
+      let score = variant.is_default ? 1 : 0
+
+      if (parsed.storage_gb != null) {
+        if (variant.storage_gb === parsed.storage_gb) score += 4
+        else if (variant.storage_gb != null) score -= 3
+      }
+
+      if (parsed.ram_gb != null) {
+        if (variant.ram_gb === parsed.ram_gb) score += 3
+        else if (variant.ram_gb != null) score -= 2
+      }
+
+      return { variant, score }
+    })
+    .sort((left, right) => right.score - left.score)
+
+  return ranked[0]?.score > 0 ? ranked[0].variant : null
+}
+
 // ── Helpers ────────────────────────────────────────────────────────────────
 
-const getPhoneName = async (phone_id: number): Promise<string | null> => {
-  const result = await pool.query<{ name: string }>(
+const getPhoneContext = async (phone_id: number): Promise<PhoneContext | null> => {
+  const phoneResult = await pool.query<{ name: string }>(
     'SELECT name FROM phones WHERE id = $1',
     [phone_id]
   )
-  return result.rows[0]?.name ?? null
+  const phoneName = phoneResult.rows[0]?.name
+
+  if (!phoneName) return null
+
+  const [variantsResult, priceSearchTerms] = await Promise.all([
+    pool.query<PhoneVariantRow>(
+      `SELECT id, label, ram_gb, storage_gb, is_default
+       FROM phone_variants
+       WHERE phone_id = $1
+         AND is_active = true
+       ORDER BY is_default DESC, storage_gb NULLS LAST, ram_gb NULLS LAST, id ASC`,
+      [phone_id]
+    ),
+    getPhoneSearchTerms(pool, phone_id, phoneName, 'price'),
+  ])
+
+  return {
+    phoneName,
+    variants: variantsResult.rows,
+    priceSearchTerms,
+  }
 }
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
@@ -496,28 +674,30 @@ const validateProductPage = async (
     }
 
     const normalizedBest = normalizeText(bestPage.name)
+    const slotSlugText =
+      store === 'slot'
+        ? finalUrl
+            .replace(/^https?:\/\/[^/]+\//i, '')
+            .replace(/[-_/]+/g, ' ')
+            .trim()
+        : ''
+    const slotSlugScore = slotSlugText ? scoreNameMatch(phoneName, slotSlugText) : -100
 
     if (store === 'slot' && normalizedBest.startsWith(SLOT_GENERIC_PAGE_PREFIX)) {
-      const slugText = finalUrl
-        .replace(/^https?:\/\/[^/]+\//i, '')
-        .replace(/[-_/]+/g, ' ')
-        .trim()
-
-      const slugScore = scoreNameMatch(phoneName, slugText)
-      if (slugScore < 70) {
+      if (slotSlugScore < 70) {
         return {
           ok: false,
           finalUrl,
           pageNames,
-          reason: `slot page remained generic and slug was weak: "${slugText}"`,
+          reason: `slot page remained generic and slug was weak: "${slotSlugText}"`,
         }
       }
 
       return {
         ok: true,
         finalUrl,
-        pageNames: [slugText, ...pageNames],
-        pageScore: slugScore,
+        pageNames: [slotSlugText, ...pageNames],
+        pageScore: slotSlugScore,
       }
     }
 
@@ -527,6 +707,19 @@ const validateProductPage = async (
         finalUrl,
         pageNames,
         reason: `accessory-first page title "${bestPage.name}"`,
+      }
+    }
+
+    if (
+      store === 'slot' &&
+      slotSlugScore >= MIN_PAGE_NAME_SCORE &&
+      slotSlugScore > (bestPage.score ?? -100)
+    ) {
+      return {
+        ok: true,
+        finalUrl,
+        pageNames: [slotSlugText, ...pageNames],
+        pageScore: slotSlugScore,
       }
     }
 
@@ -787,16 +980,23 @@ const fetchFromJumia = async (phone_name: string): Promise<ScrapedPrice | null> 
       `[scrapingService] Jumia: ✅ "${best.productName}" → ₦${best.price_ngn.toLocaleString()} (score ${best.totalScore})`
     )
 
+    const parsedVariant = extractVariantNumbers(best.productName)
+
     return {
       price_ngn: best.price_ngn,
       url: best.url,
       in_stock: best.in_stock,
+      product_name: best.productName,
+      variant_label: formatVariantLabel(parsedVariant.storage_gb, parsedVariant.ram_gb),
+      variant_ram_gb: parsedVariant.ram_gb,
+      variant_storage_gb: parsedVariant.storage_gb,
     }
   } catch (err) {
-    console.warn(
-      `[scrapingService] Jumia failed for "${phone_name}":`,
-      (err as Error).message
-    )
+    const message = (err as Error).message
+    console.warn(`[scrapingService] Jumia failed for "${phone_name}":`, message)
+    if (isTransportFailure(err)) {
+      throw new StoreFetchError('jumia', message)
+    }
     return null
   }
 }
@@ -902,12 +1102,19 @@ const fetchFromSlot = async (phone_name: string): Promise<ScrapedPrice | null> =
       `[scrapingService] Slot: ✅ "${best.productName}" → ₦${best.price_ngn.toLocaleString()} (score ${best.totalScore})`
     )
 
+    const parsedVariant = extractVariantNumbers(best.productName)
+
     return {
       price_ngn: best.price_ngn,
       url: best.url,
       in_stock: best.in_stock,
+      product_name: best.productName,
+      variant_label: formatVariantLabel(parsedVariant.storage_gb, parsedVariant.ram_gb),
+      variant_ram_gb: parsedVariant.ram_gb,
+      variant_storage_gb: parsedVariant.storage_gb,
     }
   } catch (err) {
+    const message = (err as Error).message
     const status = (err as any)?.response?.status
     const body = (err as any)?.response?.data
 
@@ -917,9 +1124,10 @@ const fetchFromSlot = async (phone_name: string): Promise<ScrapedPrice | null> =
       )
       console.warn(`[scrapingService] Slot 404 body:`, JSON.stringify(body))
     } else {
-      console.warn(
-        `[scrapingService] Slot failed for "${phone_name}": HTTP ${status ?? (err as Error).message}`
-      )
+      console.warn(`[scrapingService] Slot failed for "${phone_name}": HTTP ${status ?? message}`)
+      if (isTransportFailure(err)) {
+        throw new StoreFetchError('slot', message)
+      }
     }
 
     return null
@@ -933,27 +1141,84 @@ export const scrapingService = {
     phone_id: number,
     store: 'jumia' | 'slot'
   ): Promise<ScrapedPrice | null> => {
-    const phoneName = await getPhoneName(phone_id)
+    const phoneContext = await getPhoneContext(phone_id)
 
-    if (!phoneName) {
+    if (!phoneContext) {
       console.warn(`[scrapingService] No phone found with id ${phone_id}`)
       return null
     }
 
+    const { phoneName, variants, priceSearchTerms } = phoneContext
+
     console.log(`[scrapingService] Fetching "${phoneName}" on ${store}`)
 
-    return store === 'jumia'
-      ? fetchFromJumia(phoneName)
-      : fetchFromSlot(phoneName)
+    for (let index = 0; index < priceSearchTerms.length; index += 1) {
+      const searchTerm = priceSearchTerms[index]
+
+      if (index > 0) {
+        console.log(
+          `[scrapingService] ${store}: retrying "${phoneName}" with alias "${searchTerm}"`
+        )
+      }
+
+      const rawResult = await (store === 'jumia'
+        ? fetchFromJumia(searchTerm)
+        : fetchFromSlot(searchTerm))
+
+      if (!rawResult) {
+        continue
+      }
+
+      const resolvedVariant = resolveVariantForListing(
+        variants,
+        [rawResult.product_name, rawResult.variant_label, searchTerm, phoneName]
+          .filter(Boolean)
+          .join(' ')
+      )
+
+      return {
+        ...rawResult,
+        variant_id: resolvedVariant?.id ?? null,
+        variant_label:
+          resolvedVariant?.label ??
+          rawResult.variant_label ??
+          formatVariantLabel(rawResult.variant_storage_gb ?? null, rawResult.variant_ram_gb ?? null),
+        variant_ram_gb: resolvedVariant?.ram_gb ?? rawResult.variant_ram_gb ?? null,
+        variant_storage_gb: resolvedVariant?.storage_gb ?? rawResult.variant_storage_gb ?? null,
+      }
+    }
+
+    return null
   },
 
   fetchPriceByName: async (
     phone_name: string,
     store: 'jumia' | 'slot'
   ): Promise<ScrapedPrice | null> => {
-    return store === 'jumia'
-      ? fetchFromJumia(phone_name)
-      : fetchFromSlot(phone_name)
+    const searchTerms = [phone_name, ...derivePhoneSearchTerms(phone_name)]
+
+    for (let index = 0; index < searchTerms.length; index += 1) {
+      const searchTerm = searchTerms[index]
+
+      if (index > 0) {
+        console.log(
+          `[scrapingService] ${store}: retrying "${phone_name}" with alias "${searchTerm}"`
+        )
+      }
+
+      const result =
+        store === 'jumia'
+          ? await fetchFromJumia(searchTerm)
+          : await fetchFromSlot(searchTerm)
+
+      if (result) return result
+
+      if (index < searchTerms.length - 1) {
+        await sleep(300)
+      }
+    }
+
+    return null
   },
 
   scrapePhonePrices: async (

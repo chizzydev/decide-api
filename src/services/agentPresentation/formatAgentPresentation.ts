@@ -52,3 +52,5 @@ export const formatAgentPresentation = (
       return formatLookupPresentation(input.result)
   }
 }
+
+export const formatAdvisorResponse = formatAgentPresentation

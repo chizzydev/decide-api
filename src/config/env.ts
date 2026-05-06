@@ -2,32 +2,52 @@
 
 import { z } from 'zod'
 
+const optionalNonEmptyString = z.preprocess(
+  (value) => (typeof value === 'string' && value.trim() === '' ? undefined : value),
+  z.string().min(1).optional()
+)
+
+const optionalPositiveIntWithDefault = (defaultValue: number) =>
+  z.preprocess(
+    (value) => (typeof value === 'string' && value.trim() === '' ? undefined : value),
+    z.coerce.number().int().positive().default(defaultValue)
+  )
+
 const envSchema = z.object({
-  // Server
   NODE_ENV: z.enum(['development', 'production', 'test']).default('development'),
   PORT: z.string().transform((val) => parseInt(val, 10)).pipe(z.number().min(1)),
 
-  // Database
   DATABASE_URL: z.string().min(1, 'DATABASE_URL is required'),
+  DATABASE_CONNECT_TIMEOUT_MS: z.coerce.number().int().positive().default(10000),
+  DATABASE_CONNECT_RETRIES: z.coerce.number().int().positive().default(5),
+  DATABASE_CONNECT_RETRY_DELAY_MS: z.coerce.number().int().positive().default(3000),
 
-  // CORS
   FRONTEND_URL: z.string().min(1, 'FRONTEND_URL is required'),
-  PASSWORD_RESET_URL_BASE: z.string().min(1).optional(),
+  API_PUBLIC_URL: optionalNonEmptyString.pipe(z.string().url().optional()),
+  PASSWORD_RESET_URL_BASE: optionalNonEmptyString,
 
-  // Email
+  SENTRY_DSN: optionalNonEmptyString,
+  SENTRY_ENABLED: z.enum(['true', 'false']).default('true'),
+  SENTRY_TRACES_SAMPLE_RATE: z.coerce.number().min(0).max(1).default(0.05),
+
+  KORA_SECRET_KEY: optionalNonEmptyString,
+  KORA_WEBHOOK_SECRET: optionalNonEmptyString,
+  KORA_BASE_URL: z.string().url().default('https://api.korapay.com/merchant/api/v1'),
+  KORA_ALERT_PREMIUM_AMOUNT_NGN: optionalPositiveIntWithDefault(500),
+  KORA_ALERT_PREMIUM_DURATION_DAYS: optionalPositiveIntWithDefault(30),
+
   RESEND_API_KEY: z.string().min(1, 'RESEND_API_KEY is required'),
   EMAIL_FROM: z.string().min(1, 'EMAIL_FROM is required'),
 
-  // Google auth
-  GOOGLE_CLIENT_ID: z.string().min(1).optional(),
+  GOOGLE_CLIENT_ID: optionalNonEmptyString,
+  GOOGLE_CLIENT_IDS: optionalNonEmptyString,
   GOOGLE_REAUTH_MAX_AGE_MINUTES: z.coerce.number().int().positive().default(10),
 
   // Phone data source
   //GSMARENA_API_KEY: z.string().min(1, 'GSMARENA_API_KEY is required'),
 
-  // Mobile auth
-  MOBILE_ACCESS_TOKEN_SECRET: z.string().min(32).optional(),
-  MOBILE_REFRESH_TOKEN_SECRET: z.string().min(32).optional(),
+  MOBILE_ACCESS_TOKEN_SECRET: optionalNonEmptyString.pipe(z.string().min(32).optional()),
+  MOBILE_REFRESH_TOKEN_SECRET: optionalNonEmptyString.pipe(z.string().min(32).optional()),
   MOBILE_ACCESS_TOKEN_TTL_MINUTES: z.coerce.number().int().positive().default(15),
   MOBILE_REFRESH_TOKEN_TTL_DAYS: z.coerce.number().int().positive().default(30),
 })
@@ -63,6 +83,11 @@ if (!mobileAccessTokenSecret || !mobileRefreshTokenSecret) {
 
 export const env = {
   ...result.data,
+  GOOGLE_CLIENT_IDS: result.data.GOOGLE_CLIENT_IDS
+    ? result.data.GOOGLE_CLIENT_IDS.split(',')
+        .map((value) => value.trim())
+        .filter(Boolean)
+    : [],
   MOBILE_ACCESS_TOKEN_SECRET: mobileAccessTokenSecret,
   MOBILE_REFRESH_TOKEN_SECRET: mobileRefreshTokenSecret,
 }
