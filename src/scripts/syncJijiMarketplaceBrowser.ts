@@ -6,8 +6,9 @@ import { marketplaceScrapingService } from '../services/marketplaceScrapingServi
 import { isJijiBlockedHtml } from '../utils/jijiBlockDetection'
 
 type CliOptions = {
-  limit: number
+  limit: number | null
   phoneId: number | null
+  phoneSlug: string | null
   phoneName: string | null
   brandSlug: string | null
   headed: boolean
@@ -19,6 +20,7 @@ const parseArgs = (): CliOptions => {
   const options: CliOptions = {
     limit: 10,
     phoneId: null,
+    phoneSlug: null,
     phoneName: null,
     brandSlug: null,
     headed: true,
@@ -29,8 +31,11 @@ const parseArgs = (): CliOptions => {
   for (const arg of process.argv.slice(2)) {
     const [key, value = ''] = arg.replace(/^--/, '').split('=')
 
-    if (key === 'limit') options.limit = Math.max(1, Math.min(Number(value) || 10, 40))
+    if (key === 'limit') {
+      options.limit = value === 'all' ? null : Math.max(1, Math.min(Number(value) || 10, 200))
+    }
     if (key === 'phone-id') options.phoneId = Number(value) || null
+    if (key === 'phone-slug' || key === 'slug') options.phoneSlug = value.trim() || null
     if (key === 'phone-name') options.phoneName = value.trim() || null
     if (key === 'brand' || key === 'brand-slug') options.brandSlug = value.trim() || null
     if (key === 'headless') options.headed = false
@@ -90,12 +95,53 @@ const waitForChallengeToClear = async (page: Page): Promise<void> => {
 
 const getTargetPhones = async (options: CliOptions): Promise<Array<{ id: number; name: string }>> => {
   if (options.phoneId) {
-    return [{ id: options.phoneId, name: `Phone #${options.phoneId}` }]
+    const result = await pool.query<{ id: number; name: string }>(
+      `SELECT id, name
+       FROM phones
+       WHERE id = $1
+         AND is_active = true
+       LIMIT 1`,
+      [options.phoneId]
+    )
+
+    return result.rows
+  }
+
+  if (options.phoneSlug) {
+    const result = await pool.query<{ id: number; name: string }>(
+      `SELECT id, name
+       FROM phones
+       WHERE slug = $1
+         AND is_active = true
+       LIMIT 1`,
+      [options.phoneSlug]
+    )
+
+    return result.rows
   }
 
   if (options.phoneName) {
     const result = await marketplaceScrapingService.syncJijiOffersByName(options.phoneName)
     return result ? [{ id: result.phone_id, name: result.phone_name }] : []
+  }
+
+  if (options.brandSlug && options.limit === null) {
+    const result = await pool.query<{ id: number; name: string }>(
+      `SELECT p.id, p.name
+       FROM phones p
+       JOIN brands b ON b.id = p.brand_id
+       WHERE p.is_active = true
+         AND b.is_active = true
+         AND b.slug = $1
+       ORDER BY p.name ASC, p.id ASC`,
+      [options.brandSlug]
+    )
+
+    return result.rows
+  }
+
+  if (options.limit === null) {
+    throw new Error('Use --limit=all together with --brand=<slug> so the full sync stays controlled.')
   }
 
   const candidates = await phoneQueries.getMarketplaceOfferCandidates({
@@ -132,7 +178,7 @@ const main = async () => {
     const targets = await getTargetPhones(options)
 
     console.log(
-      `[jiji-browser-sync] Syncing ${targets.length} phone${targets.length === 1 ? '' : 's'}${options.brandSlug ? ` for ${options.brandSlug}` : ''} with local browser ingestion.`
+      `[jiji-browser-sync] Syncing ${targets.length} phone${targets.length === 1 ? '' : 's'}${options.phoneSlug ? ` for ${options.phoneSlug}` : options.brandSlug ? ` for ${options.brandSlug}` : ''} with local browser ingestion.`
     )
 
     let savedTotal = 0
