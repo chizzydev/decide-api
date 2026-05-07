@@ -7,6 +7,7 @@ import { type StoreHtmlFetcher } from '../services/scrapingService'
 type CliOptions = {
   limit: number
   phoneId: number | null
+  brandSlug: string | null
   headed: boolean
   delayMs: number
 }
@@ -15,6 +16,7 @@ const parseArgs = (): CliOptions => {
   const options: CliOptions = {
     limit: 10,
     phoneId: null,
+    brandSlug: null,
     headed: true,
     delayMs: 2500,
   }
@@ -24,6 +26,7 @@ const parseArgs = (): CliOptions => {
 
     if (key === 'limit') options.limit = Math.max(1, Math.min(Number(value) || 10, 40))
     if (key === 'phone-id') options.phoneId = Number(value) || null
+    if (key === 'brand' || key === 'brand-slug') options.brandSlug = value.trim() || null
     if (key === 'headless') options.headed = false
     if (key === 'delay-ms') options.delayMs = Math.max(1000, Number(value) || 2500)
   }
@@ -108,6 +111,17 @@ const getTargetPhones = async (
     return result.rows
   }
 
+  const conditions = ['p.is_active = true', 'b.is_active = true']
+  const values: Array<string | number> = []
+  let paramIndex = 1
+
+  if (options.brandSlug) {
+    conditions.push(`b.slug = $${paramIndex++}`)
+    values.push(options.brandSlug)
+  }
+
+  values.push(options.limit)
+
   const result = await pool.query<{ id: number; name: string }>(
     `SELECT p.id, p.name
      FROM phones p
@@ -119,13 +133,12 @@ const getTargetPhones = async (
          AND pr.store = 'jumia'
          AND pr.is_valid = true
      ) AS latest_jumia ON TRUE
-     WHERE p.is_active = true
-       AND b.is_active = true
+     WHERE ${conditions.join(' AND ')}
      ORDER BY
        latest_jumia.last_jumia_price_at ASC NULLS FIRST,
        p.id ASC
-     LIMIT $1`,
-    [options.limit]
+     LIMIT $${paramIndex}`,
+    values
   )
 
   return result.rows
@@ -144,7 +157,7 @@ const main = async () => {
     const targets = await getTargetPhones(options)
 
     console.log(
-      `[jumia-browser-price-sync] Syncing ${targets.length} phone${targets.length === 1 ? '' : 's'} with local browser ingestion.`
+      `[jumia-browser-price-sync] Syncing ${targets.length} phone${targets.length === 1 ? '' : 's'}${options.brandSlug ? ` for ${options.brandSlug}` : ''} with local browser ingestion.`
     )
 
     const summary = await runBrowserJumiaPriceSyncForPhones(

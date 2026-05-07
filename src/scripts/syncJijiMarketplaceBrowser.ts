@@ -9,6 +9,7 @@ type CliOptions = {
   limit: number
   phoneId: number | null
   phoneName: string | null
+  brandSlug: string | null
   headed: boolean
   scope: 'missing_trusted_prices' | 'all'
   delayMs: number
@@ -19,6 +20,7 @@ const parseArgs = (): CliOptions => {
     limit: 10,
     phoneId: null,
     phoneName: null,
+    brandSlug: null,
     headed: true,
     scope: 'missing_trusted_prices',
     delayMs: 2500,
@@ -30,6 +32,7 @@ const parseArgs = (): CliOptions => {
     if (key === 'limit') options.limit = Math.max(1, Math.min(Number(value) || 10, 40))
     if (key === 'phone-id') options.phoneId = Number(value) || null
     if (key === 'phone-name') options.phoneName = value.trim() || null
+    if (key === 'brand' || key === 'brand-slug') options.brandSlug = value.trim() || null
     if (key === 'headless') options.headed = false
     if (key === 'scope' && value === 'all') options.scope = 'all'
     if (key === 'delay-ms') options.delayMs = Math.max(1000, Number(value) || 2500)
@@ -98,6 +101,7 @@ const getTargetPhones = async (options: CliOptions): Promise<Array<{ id: number;
   const candidates = await phoneQueries.getMarketplaceOfferCandidates({
     scope: options.scope,
     limit: options.limit,
+    brandSlug: options.brandSlug ?? undefined,
   })
 
   return candidates.map((candidate) => ({
@@ -128,7 +132,7 @@ const main = async () => {
     const targets = await getTargetPhones(options)
 
     console.log(
-      `[jiji-browser-sync] Syncing ${targets.length} phone${targets.length === 1 ? '' : 's'} with local browser ingestion.`
+      `[jiji-browser-sync] Syncing ${targets.length} phone${targets.length === 1 ? '' : 's'}${options.brandSlug ? ` for ${options.brandSlug}` : ''} with local browser ingestion.`
     )
 
     let savedTotal = 0
