@@ -4,7 +4,7 @@ import { env } from './env'
 
 const pool = new Pool({
   connectionString: env.DATABASE_URL,
-  max: 10,
+  max: env.DATABASE_POOL_MAX,
   idleTimeoutMillis: 30000,
   connectionTimeoutMillis: env.DATABASE_CONNECT_TIMEOUT_MS,
 })
@@ -43,7 +43,6 @@ void verifyDatabaseConnection()
 
 pool.on('error', (err) => {
   console.error('Unexpected database pool error:', err.message)
-  process.exit(1)
 })
 
 export default pool

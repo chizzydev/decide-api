@@ -151,6 +151,11 @@ Current rule:
 
 ## Current operational truth
 
+- production DB pool size is now configurable with `DATABASE_POOL_MAX`; Railway should stay small by default so public traffic does not exhaust managed database sessions
+- public market endpoints now have a short in-process response cache, so repeated homepage/radar reads do not stampede the database while still staying fresh enough for launch
+- if a local API/admin run points at the production `DATABASE_URL`, local scraping writes into the live production database; this updates live data, not deployed code
+- browser-assisted Jumia/Jiji sync remains the fallback when Railway-hosted scraping hits anti-bot checks
+
 - the backend production type-safe build check is healthy:
 
 ```powershell

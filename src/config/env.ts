@@ -13,6 +13,8 @@ const optionalPositiveIntWithDefault = (defaultValue: number) =>
     z.coerce.number().int().positive().default(defaultValue)
   )
 
+const defaultDatabasePoolMax = process.env.NODE_ENV === 'production' ? 5 : 10
+
 const envSchema = z.object({
   NODE_ENV: z.enum(['development', 'production', 'test']).default('development'),
   PORT: z.string().transform((val) => parseInt(val, 10)).pipe(z.number().min(1)),
@@ -21,6 +23,7 @@ const envSchema = z.object({
   DATABASE_CONNECT_TIMEOUT_MS: z.coerce.number().int().positive().default(10000),
   DATABASE_CONNECT_RETRIES: z.coerce.number().int().positive().default(5),
   DATABASE_CONNECT_RETRY_DELAY_MS: z.coerce.number().int().positive().default(3000),
+  DATABASE_POOL_MAX: optionalPositiveIntWithDefault(defaultDatabasePoolMax),
 
   FRONTEND_URL: z.string().min(1, 'FRONTEND_URL is required'),
   API_PUBLIC_URL: optionalNonEmptyString.pipe(z.string().url().optional()),
