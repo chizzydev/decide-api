@@ -176,14 +176,73 @@ export const alertBillingService = {
       return { status: 'ignored' as const }
     }
 
+    if (
+      normalizedAmountNgn !== transaction.amount_ngn ||
+      currency !== transaction.currency
+    ) {
+      await billingQueries.updateTransactionStatus({
+        reference,
+        status: 'failed',
+        providerStatus: 'webhook_amount_or_currency_mismatch',
+        rawResponse: input.payload,
+      })
+
+      return {
+        status: 'ignored' as const,
+        reference,
+        reason: 'amount_or_currency_mismatch' as const,
+      }
+    }
+
+    let verifiedRawResponse: unknown = null
+    let verifiedProviderStatus = providerStatus
+
+    if (isSuccessful) {
+      const verification = await koraService.verifyCharge(reference)
+      const verifiedAmountNgn = normalizeKoraAmountToNgn(
+        verification.amount,
+        transaction.amount_ngn
+      )
+
+      verifiedRawResponse = verification.rawResponse
+      verifiedProviderStatus = verification.providerStatus
+
+      if (
+        !verification.isSuccessful ||
+        verifiedAmountNgn !== transaction.amount_ngn ||
+        verification.currency !== transaction.currency
+      ) {
+        await billingQueries.updateTransactionStatus({
+          reference,
+          status: 'failed',
+          providerStatus: 'provider_verification_mismatch',
+          rawResponse: {
+            webhook: input.payload,
+            verification: verification.rawResponse,
+          },
+        })
+
+        return {
+          status: 'ignored' as const,
+          reference,
+          reason: 'provider_verification_mismatch' as const,
+        }
+      }
+    }
+
     const applied = await billingQueries.applyKoraAlertWebhook({
       reference,
       status: isSuccessful ? 'successful' : 'failed',
-      providerStatus,
-      expectedAmountNgn: normalizedAmountNgn,
-      expectedCurrency: currency,
+      providerStatus: verifiedProviderStatus,
+      expectedAmountNgn: transaction.amount_ngn,
+      expectedCurrency: transaction.currency,
       durationDays: env.KORA_ALERT_PREMIUM_DURATION_DAYS,
-      rawResponse: input.payload,
+      rawResponse: verifiedRawResponse
+        ? {
+            webhook: input.payload,
+            verification: verifiedRawResponse,
+          }
+        : input.payload,
     })
 
     return {
