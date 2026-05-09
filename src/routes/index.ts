@@ -16,6 +16,8 @@ import { marketRoutes }    from './market'
 import { editorialRoutes } from './editorial'
 import { watchlistRoutes } from './watchlist'
 import { billingRoutes }   from './billing'
+import { analyticsRoutes } from './analytics'
+import { supportInboxRoutes } from './supportInbox'
 import agentRoutes         from './agent'
 
 export const router = Router()
@@ -35,6 +37,8 @@ router.use('/watchlist', watchlistRoutes)
 router.use('/market',    marketRoutes)
 router.use('/editorial', editorialRoutes)
 router.use('/billing',   billingRoutes)
+router.use('/analytics', analyticsRoutes)
+router.use('/inbound', supportInboxRoutes)
 
 // ✅ Agent route
 router.use('/agent', agentRoutes)

@@ -41,6 +41,9 @@ const envSchema = z.object({
 
   RESEND_API_KEY: z.string().min(1, 'RESEND_API_KEY is required'),
   EMAIL_FROM: z.string().min(1, 'EMAIL_FROM is required'),
+  SUPPORT_INBOUND_WEBHOOK_KEY: optionalNonEmptyString,
+  SUPPORT_INBOX_FORWARD_TO: optionalNonEmptyString.pipe(z.string().email().optional()),
+  SUPPORT_INBOX_ALLOWED_TO: optionalNonEmptyString,
 
   GOOGLE_CLIENT_ID: optionalNonEmptyString,
   GOOGLE_CLIENT_IDS: optionalNonEmptyString,
@@ -93,4 +96,8 @@ export const env = {
     : [],
   MOBILE_ACCESS_TOKEN_SECRET: mobileAccessTokenSecret,
   MOBILE_REFRESH_TOKEN_SECRET: mobileRefreshTokenSecret,
+  SUPPORT_INBOX_FORWARD_TO:
+    result.data.SUPPORT_INBOX_FORWARD_TO ?? 'chizzy.dev250@gmail.com',
+  SUPPORT_INBOX_ALLOWED_TO:
+    (result.data.SUPPORT_INBOX_ALLOWED_TO ?? 'support@decide.com.ng').trim().toLowerCase(),
 }

@@ -67,7 +67,18 @@ const buildPriceAlertHtml = (alert: TriggeredAlert): string => {
     ? `${alert.matched_phone_name ?? alert.phone_name} (${alert.variant_label})`
     : alert.matched_phone_name ?? alert.phone_name
   const isNearby = alert.alert_kind === 'nearby_trusted' || alert.alert_kind === 'nearby_marketplace'
-  const eyebrow = isNearby ? 'Smart Nearby Alert' : 'Price Drop Alert'
+  const isMarketplace = alert.store === 'jiji'
+  const eyebrow = isNearby
+    ? 'Smart Nearby Alert'
+    : isMarketplace
+      ? 'Marketplace Alert'
+      : 'Price Drop Alert'
+  const movementNote = isNearby
+    ? 'Decide is sending this because this nearby option appeared or moved after your alert was set.'
+    : isMarketplace
+      ? 'Decide is sending this because a Jiji lead matched your alert after your marketplace watch was enabled.'
+      : 'Decide is sending this because a tracked store price matched your alert.'
+  const actionLabel = isMarketplace ? 'Open marketplace lead' : `Check on ${storeName}`
 
   return `
     <!DOCTYPE html>
@@ -77,25 +88,27 @@ const buildPriceAlertHtml = (alert: TriggeredAlert): string => {
       <meta name="viewport" content="width=device-width, initial-scale=1.0">
       <title>Price Drop Alert - ${escapeHtml(phoneDisplayName)}</title>
     </head>
-    <body style="margin:0;padding:0;background-color:#F5F0E8;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;">
+    <body style="margin:0;padding:0;background-color:#F8FAFC;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;">
       <table width="100%" cellpadding="0" cellspacing="0" style="max-width:560px;margin:40px auto;">
         <tr>
-          <td style="background-color:#0F0F0D;border-radius:12px 12px 0 0;padding:28px 32px;">
-            <p style="margin:0;font-size:22px;font-weight:800;color:#F2F0EB;letter-spacing:-0.02em;">
-              deci<span style="color:#FFBA08;">de</span>
+          <td style="background-color:#FFFFFF;border:1px solid #E2E8F0;border-bottom:none;border-radius:20px 20px 0 0;padding:28px 32px;">
+            <p style="margin:0;font-size:22px;font-weight:800;color:#0F172A;letter-spacing:-0.02em;">
+              deci<span style="color:#14B8A6;">de</span>
             </p>
           </td>
         </tr>
         <tr>
-          <td style="background-color:#FFFFFF;padding:32px;">
-            <p style="margin:0 0 8px 0;font-size:12px;font-weight:700;letter-spacing:0.14em;text-transform:uppercase;color:#FFBA08;">
+          <td style="background-color:#FFFFFF;border-left:1px solid #E2E8F0;border-right:1px solid #E2E8F0;padding:32px;">
+            <p style="margin:0 0 8px 0;font-size:12px;font-weight:700;letter-spacing:0.14em;text-transform:uppercase;color:#0D9488;">
               ${escapeHtml(eyebrow)}
             </p>
-            <h1 style="margin:0 0 16px 0;font-size:24px;font-weight:800;color:#0F0F0D;line-height:1.2;letter-spacing:-0.02em;">
+            <h1 style="margin:0 0 16px 0;font-size:24px;font-weight:800;color:#0F172A;line-height:1.2;letter-spacing:-0.02em;">
               ${escapeHtml(alert.verdict_label)}: ${escapeHtml(phoneDisplayName)} is now ${currentPrice}
             </h1>
-            <p style="margin:0 0 28px 0;font-size:15px;color:#6B6860;line-height:1.6;">
+            <p style="margin:0 0 28px 0;font-size:15px;color:#334155;line-height:1.6;">
               ${escapeHtml(alert.verdict_note)}
+              <br><br>
+              ${escapeHtml(movementNote)}
               <br><br>
               ${escapeHtml(storeName)} now has this phone at ${currentPrice},
               ${
@@ -109,39 +122,39 @@ const buildPriceAlertHtml = (alert: TriggeredAlert): string => {
                   : ''
               }
             </p>
-            <table width="100%" cellpadding="0" cellspacing="0" style="background-color:#F5F0E8;border-radius:8px;margin-bottom:28px;">
+            <table width="100%" cellpadding="0" cellspacing="0" style="background-color:#F0FDFA;border:1px solid #99F6E4;border-radius:16px;margin-bottom:28px;">
               <tr>
                 <td style="padding:20px 24px;">
                   <table width="100%" cellpadding="0" cellspacing="0">
                     <tr>
-                      <td style="font-size:12px;font-weight:700;letter-spacing:0.1em;text-transform:uppercase;color:#9B9888;padding-bottom:4px;">Your target price</td>
-                      <td style="font-size:12px;font-weight:700;letter-spacing:0.1em;text-transform:uppercase;color:#9B9888;padding-bottom:4px;text-align:right;">Current price on ${escapeHtml(storeName)}</td>
+                      <td style="font-size:12px;font-weight:700;letter-spacing:0.1em;text-transform:uppercase;color:#64748B;padding-bottom:4px;">Your target price</td>
+                      <td style="font-size:12px;font-weight:700;letter-spacing:0.1em;text-transform:uppercase;color:#64748B;padding-bottom:4px;text-align:right;">Current price on ${escapeHtml(storeName)}</td>
                     </tr>
                     <tr>
-                      <td style="font-size:22px;font-weight:800;color:#0F0F0D;">${targetPrice}</td>
-                      <td style="font-size:22px;font-weight:800;color:#FFBA08;text-align:right;">${currentPrice}</td>
+                      <td style="font-size:22px;font-weight:800;color:#0F172A;">${targetPrice}</td>
+                      <td style="font-size:22px;font-weight:800;color:#0D9488;text-align:right;">${currentPrice}</td>
                     </tr>
                   </table>
                 </td>
               </tr>
             </table>
-            <a href="${escapeHtml(storeUrl)}" style="display:block;background-color:#0F0F0D;color:#FFFFFF;text-decoration:none;text-align:center;font-size:15px;font-weight:800;padding:16px 24px;border-radius:8px;margin-bottom:16px;letter-spacing:0.01em;">
-              ${alert.store === 'jiji' ? 'Open marketplace lead' : `Buy on ${escapeHtml(storeName)}`} ->
+            <a href="${escapeHtml(storeUrl)}" style="display:block;background-color:#14B8A6;color:#FFFFFF;text-decoration:none;text-align:center;font-size:15px;font-weight:800;padding:16px 24px;border-radius:14px;margin-bottom:16px;letter-spacing:0.01em;">
+              ${escapeHtml(actionLabel)} ->
             </a>
-            <a href="${escapeHtml(phoneUrl)}" style="display:block;text-align:center;font-size:13px;color:#9B9888;text-decoration:none;margin-bottom:28px;">
+            <a href="${escapeHtml(phoneUrl)}" style="display:block;text-align:center;font-size:13px;color:#0D9488;text-decoration:none;margin-bottom:28px;font-weight:700;">
               View full specs and other stores on Decide
             </a>
-            <hr style="border:none;border-top:1px solid #EDE6D6;margin:0 0 20px 0;">
-            <p style="margin:0;font-size:12px;color:#9B9888;line-height:1.6;">
+            <hr style="border:none;border-top:1px solid #E2E8F0;margin:0 0 20px 0;">
+            <p style="margin:0;font-size:12px;color:#64748B;line-height:1.6;">
               You set this alert on Decide. Prices can change quickly -
               we recommend buying soon if you are ready.
-              <a href="${escapeHtml(manageUrl)}" style="color:#9B9888;">Manage your alerts</a>
+              <a href="${escapeHtml(manageUrl)}" style="color:#0D9488;font-weight:700;">Manage your alerts</a>
             </p>
           </td>
         </tr>
         <tr>
-          <td style="background-color:#EDE6D6;border-radius:0 0 12px 12px;padding:16px 32px;text-align:center;">
-            <p style="margin:0;font-size:11px;color:#9B9888;">Decide · Nigeria's smartest phone advisor</p>
+          <td style="background-color:#ECFEFF;border:1px solid #E2E8F0;border-top:none;border-radius:0 0 20px 20px;padding:16px 32px;text-align:center;">
+            <p style="margin:0;font-size:11px;color:#64748B;">Decide - Nigeria's smartest phone advisor</p>
           </td>
         </tr>
       </table>
@@ -162,13 +175,22 @@ const buildPriceAlertText = (alert: TriggeredAlert): string => {
   const headline =
     alert.alert_kind === 'nearby_trusted' || alert.alert_kind === 'nearby_marketplace'
       ? 'Smart Nearby Alert'
-      : 'Price Drop Alert'
+      : alert.store === 'jiji'
+        ? 'Marketplace Alert'
+        : 'Price Drop Alert'
+  const movementNote =
+    alert.alert_kind === 'nearby_trusted' || alert.alert_kind === 'nearby_marketplace'
+      ? 'Decide is sending this because this nearby option appeared or moved after your alert was set.'
+      : alert.store === 'jiji'
+        ? 'Decide is sending this because a Jiji lead matched your alert after your marketplace watch was enabled.'
+        : 'Decide is sending this because a tracked store price matched your alert.'
 
   return `
 ${headline} - Decide
 
 ${alert.verdict_label}: ${phoneDisplayName} is now ${currentPrice} on ${storeName}.
 ${alert.verdict_note}
+${movementNote}
 ${alert.store === 'jiji' ? 'This is a marketplace lead, not a trusted retail-store price. Inspect the seller and phone before paying.' : ''}
 
 Your target price: ${targetPrice}
@@ -276,10 +298,18 @@ export const emailService = {
       ? `${alert.matched_phone_name ?? alert.phone_name} (${alert.variant_label})`
       : alert.matched_phone_name ?? alert.phone_name
 
+    const isNearby =
+      alert.alert_kind === 'nearby_trusted' || alert.alert_kind === 'nearby_marketplace'
+    const subjectPrefix = isNearby
+      ? 'Worth checking near your alert'
+      : alert.store === 'jiji'
+        ? 'Jiji lead for your alert'
+        : 'Price alert'
+
     const { error } = await resend.emails.send({
       from: env.EMAIL_FROM,
       to: alert.email,
-      subject: `${alert.verdict_label}: ${phoneDisplayName} is now ${formatNaira(alert.current_price)} on ${formatStoreName(alert.store)}`,
+      subject: `${subjectPrefix}: ${phoneDisplayName} is now ${formatNaira(alert.current_price)} on ${formatStoreName(alert.store)}`,
       html: buildPriceAlertHtml(alert),
       text: buildPriceAlertText(alert),
     })
@@ -308,6 +338,80 @@ export const emailService = {
 
     if (error) {
       throw new Error(`Resend failed to send password reset to ${to}: ${error.message}`)
+    }
+  },
+
+  forwardSupportInboxMessage: async ({
+    forwardTo,
+    originalFrom,
+    originalTo,
+    subject,
+    textBody,
+    htmlBody,
+  }: {
+    forwardTo: string
+    originalFrom: string
+    originalTo: string
+    subject: string
+    textBody: string
+    htmlBody: string | null
+  }): Promise<void> => {
+    const safeSubject = subject.trim() || '(No subject)'
+    const supportSubject = `[Decide Support Inbox] ${safeSubject}`
+
+    const fallbackHtmlBody = `
+      <pre style="white-space:pre-wrap;font-size:13px;line-height:1.6;color:#334155;background:#F8FAFC;border:1px solid #E2E8F0;border-radius:10px;padding:14px;">${escapeHtml(textBody || '(No body text)')}</pre>
+    `
+
+    const html = `
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>${escapeHtml(supportSubject)}</title>
+</head>
+<body style="margin:0;padding:24px 16px;background:#F8FAFC;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;color:#0F172A;">
+  <table width="100%" cellpadding="0" cellspacing="0" style="max-width:680px;margin:0 auto;">
+    <tr>
+      <td style="background:#FFFFFF;border:1px solid #E2E8F0;border-radius:16px;padding:24px;">
+        <p style="margin:0 0 8px 0;font-size:12px;font-weight:800;letter-spacing:0.12em;text-transform:uppercase;color:#0D9488;">Forwarded support message</p>
+        <h1 style="margin:0 0 16px 0;font-size:20px;font-weight:800;color:#0F172A;line-height:1.25;">
+          ${escapeHtml(safeSubject)}
+        </h1>
+        <p style="margin:0 0 6px 0;font-size:13px;color:#334155;"><strong>From:</strong> ${escapeHtml(originalFrom)}</p>
+        <p style="margin:0 0 18px 0;font-size:13px;color:#334155;"><strong>To:</strong> ${escapeHtml(originalTo)}</p>
+        ${htmlBody?.trim() ? htmlBody : fallbackHtmlBody}
+      </td>
+    </tr>
+  </table>
+</body>
+</html>
+    `.trim()
+
+    const text = `
+Forwarded support message
+
+Subject: ${safeSubject}
+From: ${originalFrom}
+To: ${originalTo}
+
+${textBody || '(No body text)'}
+    `.trim()
+
+    const { error } = await resend.emails.send({
+      from: env.EMAIL_FROM,
+      to: forwardTo,
+      subject: supportSubject,
+      html,
+      text,
+      replyTo: originalFrom,
+    })
+
+    if (error) {
+      throw new Error(
+        `Resend failed to forward support inbox message to ${forwardTo}: ${error.message}`
+      )
     }
   },
 }
