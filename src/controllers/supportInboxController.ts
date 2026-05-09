@@ -5,6 +5,7 @@ import { sendSuccess } from '../utils/apiResponse'
 import { AppError } from '../utils/AppError'
 
 interface ResendInboundEmailData {
+  email_id?: string
   from?: string
   to?: string | string[]
   subject?: string
@@ -50,12 +51,20 @@ export const handleSupportInboxWebhook = async (
 
   const payload = (req.body ?? {}) as ResendInboundPayload
   const inbound = payload.data ?? {}
+  const receivedEmail = inbound.email_id
+    ? await emailService.getReceivedEmailContent(inbound.email_id)
+    : null
 
-  const originalFrom = (inbound.from ?? '').trim()
-  const recipients = normalizeToList(inbound.to)
-  const subject = (inbound.subject ?? '').trim() || '(No subject)'
-  const textBody = (inbound.text ?? '').trim()
-  const htmlBody = typeof inbound.html === 'string' ? inbound.html : null
+  const originalFrom = (receivedEmail?.from ?? inbound.from ?? '').trim()
+  const recipients = normalizeToList(receivedEmail?.to ?? inbound.to)
+  const subject = (receivedEmail?.subject ?? inbound.subject ?? '').trim() || '(No subject)'
+  const textBody = (receivedEmail?.text ?? inbound.text ?? '').trim()
+  const htmlBody =
+    typeof receivedEmail?.html === 'string'
+      ? receivedEmail.html
+      : typeof inbound.html === 'string'
+        ? inbound.html
+        : null
 
   if (!originalFrom) {
     throw new AppError('Inbound email payload is missing from.', 400)

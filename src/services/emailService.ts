@@ -293,6 +293,18 @@ If you did not request this, you can safely ignore this email and your password 
 }
 
 export const emailService = {
+  getReceivedEmailContent: async (emailId: string) => {
+    const { data, error } = await resend.emails.receiving.get(emailId)
+
+    if (error || !data) {
+      throw new Error(
+        `Resend failed to load received email ${emailId}: ${error?.message ?? 'No email data returned'}`
+      )
+    }
+
+    return data
+  },
+
   sendPriceAlert: async (alert: TriggeredAlert): Promise<void> => {
     const phoneDisplayName = alert.variant_label
       ? `${alert.matched_phone_name ?? alert.phone_name} (${alert.variant_label})`
