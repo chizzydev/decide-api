@@ -400,7 +400,7 @@ export const alertQueries = {
            false AS is_marketplace,
            'nearby_trusted' AS alert_kind,
            'better_alternative' AS verdict,
-           'Better nearby option' AS verdict_label,
+           'Worth checking nearby' AS verdict_label,
            CASE
              WHEN pr.price_ngn <= a.target_price
                THEN candidate.name || ' is within your target and may be a better fit than waiting on ' || a.base_phone_name || '.'
@@ -432,21 +432,48 @@ export const alertQueries = {
              latest.url,
              latest.scraped_at
            FROM (
-             SELECT DISTINCT ON (pr.store, COALESCE(pr.variant_id, -1))
-               pr.store,
-               pr.price_ngn,
-               pr.url,
-               pr.scraped_at
-             FROM prices pr
-             WHERE pr.phone_id = candidate.id
-               AND pr.price_ngn > 0
-               AND pr.is_valid = true
-               AND pr.in_stock = true
-               AND pr.store IN ('jumia', 'slot')
-               AND pr.price_ngn <= FLOOR(
-                 a.target_price * (1 + LEAST(GREATEST(a.max_above_target_percent, 0), 25)::numeric / 100)
+             SELECT
+               latest_price.store,
+               latest_price.price_ngn,
+               latest_price.url,
+               latest_price.scraped_at,
+               previous_price.price_ngn AS previous_price_ngn
+             FROM (
+               SELECT DISTINCT ON (pr.store, COALESCE(pr.variant_id, -1))
+                 pr.store,
+                 pr.variant_id,
+                 pr.price_ngn,
+                 pr.url,
+                 pr.scraped_at
+               FROM prices pr
+               WHERE pr.phone_id = candidate.id
+                 AND pr.price_ngn > 0
+                 AND pr.is_valid = true
+                 AND pr.in_stock = true
+                 AND pr.store IN ('jumia', 'slot')
+                 AND pr.price_ngn <= FLOOR(
+                   a.target_price * (1 + LEAST(GREATEST(a.max_above_target_percent, 0), 25)::numeric / 100)
+                 )
+               ORDER BY pr.store, COALESCE(pr.variant_id, -1), pr.scraped_at DESC, pr.price_ngn ASC
+             ) latest_price
+             LEFT JOIN LATERAL (
+               SELECT prev.price_ngn
+               FROM prices prev
+               WHERE prev.phone_id = candidate.id
+                 AND prev.store = latest_price.store
+                 AND COALESCE(prev.variant_id, -1) = COALESCE(latest_price.variant_id, -1)
+                 AND prev.price_ngn > 0
+                 AND prev.is_valid = true
+                 AND prev.in_stock = true
+                 AND prev.scraped_at < latest_price.scraped_at
+               ORDER BY prev.scraped_at DESC
+               LIMIT 1
+             ) previous_price ON true
+             WHERE latest_price.scraped_at > a.created_at
+               AND (
+                 previous_price.price_ngn IS NULL
+                 OR latest_price.price_ngn < previous_price.price_ngn
                )
-             ORDER BY pr.store, COALESCE(pr.variant_id, -1), pr.scraped_at DESC, pr.price_ngn ASC
            ) latest
            ORDER BY latest.store, latest.price_ngn ASC, latest.scraped_at DESC
            LIMIT 1
@@ -486,7 +513,7 @@ export const alertQueries = {
            true AS is_marketplace,
            CASE WHEN candidate.id = a.phone_id THEN 'exact_marketplace' ELSE 'nearby_marketplace' END AS alert_kind,
            'marketplace_lead' AS verdict,
-           'Marketplace lead' AS verdict_label,
+           CASE WHEN candidate.id = a.phone_id THEN 'Jiji lead for your alert' ELSE 'Jiji lead nearby' END AS verdict_label,
            CASE
              WHEN candidate.id = a.phone_id
                THEN 'Jiji has a lead for your exact alert. Inspect the seller and phone before paying.'
@@ -525,7 +552,13 @@ export const alertQueries = {
             a.target_price * (1 + LEAST(GREATEST(a.max_above_target_percent, 0), 25)::numeric / 100)
           )
          LEFT JOIN phone_variants pv ON pv.id = mo.variant_id
-         WHERE NOT EXISTS (
+         WHERE mo.scraped_at > a.created_at
+           AND (
+             mo.created_at >= a.created_at
+             OR mo.previous_price_ngn IS NULL
+             OR mo.price_ngn < mo.previous_price_ngn
+           )
+           AND NOT EXISTS (
            SELECT 1
            FROM alert_notifications an
            WHERE an.alert_id = a.id
@@ -543,12 +576,47 @@ export const alertQueries = {
            mo.price_ngn ASC,
            mo.scraped_at DESC
        )
-       SELECT *
+       SELECT
+         alert_id,
+         email,
+         phone_name,
+         phone_slug,
+         matched_phone_id,
+         matched_phone_name,
+         matched_phone_slug,
+         variant_id,
+         variant_label,
+         target_price,
+         current_price,
+         store,
+         store_url,
+         is_marketplace,
+         alert_kind,
+         verdict,
+         verdict_label,
+         verdict_note
        FROM (
-         SELECT * FROM marketplace_candidates
-         UNION ALL
-         SELECT * FROM trusted_candidates
-       ) candidates
+         SELECT
+           candidates.*,
+           ROW_NUMBER() OVER (
+             PARTITION BY alert_id
+             ORDER BY
+               CASE alert_kind
+                 WHEN 'exact_marketplace' THEN 0
+                 WHEN 'nearby_trusted' THEN 1
+                 ELSE 2
+               END,
+               CASE WHEN current_price <= target_price THEN 0 ELSE 1 END,
+               ABS(price_delta) ASC,
+               scraped_at DESC
+           ) AS alert_rank
+         FROM (
+           SELECT * FROM marketplace_candidates
+           UNION ALL
+           SELECT * FROM trusted_candidates
+         ) candidates
+       ) ranked_candidates
+       WHERE alert_rank = 1
        ORDER BY
          CASE alert_kind
            WHEN 'exact_marketplace' THEN 0

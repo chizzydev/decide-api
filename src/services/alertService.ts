@@ -13,6 +13,11 @@ import {
 import { AppError } from '../utils/AppError'
 import { auditLogger } from '../utils/auditLogger'
 
+const MAX_NEARBY_ALERT_EMAILS_PER_RECIPIENT_PER_CHECK = 2
+
+const isNearbyAlert = (alert: TriggeredAlert): boolean =>
+  alert.alert_kind === 'nearby_trusted' || alert.alert_kind === 'nearby_marketplace'
+
 export const alertService = {
   createOwnedAlert: async (input: CreateOwnedAlertInput): Promise<PriceAlert> => {
     const phone = await phoneQueries.findById(input.phone_id)
@@ -264,8 +269,29 @@ export const alertService = {
     // Process each triggered alert sequentially — not concurrently.
     // If one email fails we want to continue with the rest and log
     // the failure individually rather than failing the entire batch.
+    const nearbyEmailsSentByRecipient = new Map<string, number>()
+
     for (const triggered of triggerable) {
       try {
+        const recipientKey = triggered.email.trim().toLowerCase()
+        const isNearby = isNearbyAlert(triggered)
+
+        if (isNearby) {
+          const sentCount = nearbyEmailsSentByRecipient.get(recipientKey) ?? 0
+
+          if (sentCount >= MAX_NEARBY_ALERT_EMAILS_PER_RECIPIENT_PER_CHECK) {
+            auditLogger.info('alerts.nearby_deferred', {
+              alert_id: triggered.alert_id,
+              email: triggered.email,
+              alert_kind: triggered.alert_kind,
+              matched_phone_id: triggered.matched_phone_id ?? null,
+              reason: 'recipient_nearby_cycle_cap_reached',
+              cap: MAX_NEARBY_ALERT_EMAILS_PER_RECIPIENT_PER_CHECK,
+            })
+            continue
+          }
+        }
+
         let notificationId: number | null = null
 
         if (triggered.alert_kind !== 'exact_trusted') {
@@ -281,6 +307,13 @@ export const alertService = {
           await alertQueries.markTriggered(triggered.alert_id)
         } else if (notificationId != null) {
           await alertQueries.markNotificationSent(notificationId)
+        }
+
+        if (isNearby) {
+          nearbyEmailsSentByRecipient.set(
+            recipientKey,
+            (nearbyEmailsSentByRecipient.get(recipientKey) ?? 0) + 1
+          )
         }
 
         console.log(

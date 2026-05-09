@@ -25,6 +25,7 @@ import { catalogRemediationService } from '../services/catalogRemediationService
 import { phoneMergeService } from '../services/phoneMergeService'
 import { marketplaceScrapingService } from '../services/marketplaceScrapingService'
 import { marketplaceOfferQueries } from '../db/queries/marketplaceOfferQueries'
+import { analyticsService } from '../services/analyticsService'
 import {
   replacePhoneSearchAliases,
   sanitizePhoneSearchAliases,
@@ -121,7 +122,7 @@ adminRoutes.use(defaultLimiter, requireMobileAuth, requireAdminRole)
 
 adminRoutes.get('/stats', async (_req, res) => {
   try {
-    const [users, reviews, phones, prices, flagged, noImage, alerts] = await Promise.all([
+    const [users, reviews, phones, prices, flagged, noImage, alerts, analytics] = await Promise.all([
       pool.query<{ count: string }>('SELECT COUNT(*) FROM users'),
       pool.query<{ count: string }>('SELECT COUNT(*) FROM reviews'),
       pool.query<{ count: string }>('SELECT COUNT(*) FROM phones WHERE is_active = true'),
@@ -137,6 +138,7 @@ adminRoutes.get('/stats', async (_req, res) => {
           )
       `),
       pool.query<{ count: string }>('SELECT COUNT(*) FROM price_alerts WHERE is_active = true'),
+      analyticsService.getOverviewSafe(),
     ])
     res.json({
       success: true,
@@ -148,6 +150,7 @@ adminRoutes.get('/stats', async (_req, res) => {
         flagged_reviews:    parseInt(flagged.rows[0].count, 10),
         phones_no_image:    parseInt(noImage.rows[0].count, 10),
         active_alerts:      parseInt(alerts.rows[0].count,  10),
+        analytics,
       },
     })
   } catch {

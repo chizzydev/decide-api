@@ -5,6 +5,7 @@
 import { Resend } from 'resend'
 import { env } from '../config/env'
 import { TriggeredAlert } from '../types'
+import type { FeedbackSubmission } from '../db/queries/feedbackQueries'
 
 const resend = new Resend(env.RESEND_API_KEY)
 
@@ -350,6 +351,71 @@ export const emailService = {
 
     if (error) {
       throw new Error(`Resend failed to send password reset to ${to}: ${error.message}`)
+    }
+  },
+
+  sendFeedbackSubmission: async ({
+    to,
+    submission,
+    userAgent,
+  }: {
+    to: string
+    submission: FeedbackSubmission
+    userAgent: string | null
+  }): Promise<void> => {
+    const categoryLabel = submission.category.replace(/_/g, ' ')
+    const contact = submission.contact || submission.user_email || 'Anonymous'
+    const pageUrl = submission.page_url || 'Not captured'
+
+    const html = `
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>New Decide feedback</title>
+</head>
+<body style="margin:0;padding:24px 16px;background:#F8FAFC;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;color:#0F172A;">
+  <table width="100%" cellpadding="0" cellspacing="0" style="max-width:680px;margin:0 auto;">
+    <tr>
+      <td style="background:#FFFFFF;border:1px solid #E2E8F0;border-radius:16px;padding:24px;">
+        <p style="margin:0 0 8px 0;font-size:12px;font-weight:800;letter-spacing:0.12em;text-transform:uppercase;color:#0D9488;">Decide feedback</p>
+        <h1 style="margin:0 0 16px 0;font-size:22px;font-weight:800;color:#0F172A;line-height:1.25;">
+          ${escapeHtml(categoryLabel)}
+        </h1>
+        <p style="margin:0 0 6px 0;font-size:13px;color:#334155;"><strong>Contact:</strong> ${escapeHtml(contact)}</p>
+        <p style="margin:0 0 6px 0;font-size:13px;color:#334155;"><strong>Page:</strong> ${escapeHtml(pageUrl)}</p>
+        <p style="margin:0 0 18px 0;font-size:13px;color:#334155;"><strong>User agent:</strong> ${escapeHtml(userAgent || 'Not captured')}</p>
+        <pre style="white-space:pre-wrap;font-size:14px;line-height:1.7;color:#334155;background:#F8FAFC;border:1px solid #E2E8F0;border-radius:12px;padding:16px;">${escapeHtml(submission.message)}</pre>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>
+    `.trim()
+
+    const text = `
+New Decide feedback
+
+Category: ${categoryLabel}
+Contact: ${contact}
+Page: ${pageUrl}
+User agent: ${userAgent || 'Not captured'}
+
+${submission.message}
+    `.trim()
+
+    const { error } = await resend.emails.send({
+      from: env.EMAIL_FROM,
+      to,
+      subject: `[Decide Feedback] ${categoryLabel}`,
+      html,
+      text,
+      replyTo: submission.contact || submission.user_email || undefined,
+    })
+
+    if (error) {
+      throw new Error(`Resend failed to send feedback notification: ${error.message}`)
     }
   },
 

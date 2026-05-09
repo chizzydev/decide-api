@@ -38,6 +38,23 @@ describe('Alert Pro policy', () => {
     expect(migrationSource).toContain('notification_key TEXT NOT NULL')
   })
 
+  it('only sends Smart Nearby alerts for post-alert movement and limits noisy batches', () => {
+    const querySource = readSource('src/db/queries/alertQueries.ts')
+    const serviceSource = readSource('src/services/alertService.ts')
+
+    expect(querySource).toContain('latest_price.scraped_at > a.created_at')
+    expect(querySource).toContain('latest_price.price_ngn < previous_price.price_ngn')
+    expect(querySource).toContain('mo.scraped_at > a.created_at')
+    expect(querySource).toContain('ROW_NUMBER() OVER')
+    expect(querySource).toContain('WHERE alert_rank = 1')
+    expect(querySource).toContain('Worth checking nearby')
+
+    expect(serviceSource).toContain(
+      'MAX_NEARBY_ALERT_EMAILS_PER_RECIPIENT_PER_CHECK = 2'
+    )
+    expect(serviceSource).toContain('alerts.nearby_deferred')
+  })
+
   it('does not mix Jiji into trusted exact alert matching', () => {
     const querySource = readSource('src/db/queries/alertQueries.ts')
     const exactQuery = querySource.slice(querySource.indexOf('findTriggerable'))

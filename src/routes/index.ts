@@ -18,6 +18,7 @@ import { watchlistRoutes } from './watchlist'
 import { billingRoutes }   from './billing'
 import { analyticsRoutes } from './analytics'
 import { supportInboxRoutes } from './supportInbox'
+import { feedbackRoutes } from './feedback'
 import agentRoutes         from './agent'
 
 export const router = Router()
@@ -39,6 +40,7 @@ router.use('/editorial', editorialRoutes)
 router.use('/billing',   billingRoutes)
 router.use('/analytics', analyticsRoutes)
 router.use('/inbound', supportInboxRoutes)
+router.use('/feedback', feedbackRoutes)
 
 // ✅ Agent route
 router.use('/agent', agentRoutes)
