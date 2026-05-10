@@ -14,6 +14,8 @@ interface PriceHistoryRow extends PriceRecord {
 }
 
 const MAX_PUBLIC_DROP_PERCENT = 35
+const MAX_DEAL_CURRENT_AGE_HOURS = 48
+const MAX_DEAL_BASELINE_AGE_DAYS = 45
 
 const normalizePriceDropRadarItem = (
   row: PriceDropRadarItem
@@ -275,7 +277,10 @@ export const priceQueries = {
          FROM latest_with_previous
          WHERE latest_rank = 1
            AND previous_price_ngn IS NOT NULL
+           AND previous_scraped_at IS NOT NULL
            AND current_price_ngn < previous_price_ngn
+           AND scraped_at >= NOW() - INTERVAL '${MAX_DEAL_CURRENT_AGE_HOURS} hours'
+           AND previous_scraped_at >= NOW() - INTERVAL '${MAX_DEAL_BASELINE_AGE_DAYS} days'
        ),
        ranked AS (
          SELECT

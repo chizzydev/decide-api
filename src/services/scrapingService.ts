@@ -168,7 +168,7 @@ const BRAND_PRICE_FLOORS: Record<string, number> = {
   nokia: 30_000,
 }
 
-const DEFAULT_PRICE_FLOOR = 20_000
+const DEFAULT_PRICE_FLOOR = 80_000
 
 const ACCESSORY_KEYWORDS = [
   'case',

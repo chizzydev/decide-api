@@ -1018,7 +1018,7 @@ export const phoneQueries = {
       paramIndex += 1
     }
 
-    if (scope === 'missing_trusted_prices') {
+    if (scope === 'missing_trusted_prices' && !search) {
       conditions.push(`COALESCE(trusted_summary.trusted_store_count, 0) = 0`)
       conditions.push(`COALESCE(marketplace_summary.marketplace_signal_count, 0) = 0`)
     }

@@ -46,6 +46,8 @@ export interface MarketplaceOfferInput {
   confidence_score: number
 }
 
+const PUBLIC_MARKETPLACE_MAX_AGE_HOURS = 24
+
 const normalizeOfferRow = (row: MarketplaceOfferRow): MarketplaceOfferRow => ({
   ...row,
   id: Number(row.id),
@@ -228,10 +230,28 @@ export const marketplaceOfferQueries = {
 
   findActiveLeads: async (
     source: MarketplaceSource = 'jiji',
-    limit = 12
+    limit = 12,
+    maxAgeHours = PUBLIC_MARKETPLACE_MAX_AGE_HOURS
   ): Promise<MarketplaceOfferLeadRow[]> => {
+    const safeMaxAgeHours = Math.max(1, Math.min(maxAgeHours, 168))
     const result = await pool.query<MarketplaceOfferLeadRow>(
-      `SELECT
+      `WITH ranked_offers AS (
+         SELECT
+           mo.*,
+           ROW_NUMBER() OVER (
+             PARTITION BY mo.source, regexp_replace(mo.url, '\\?.*$', '')
+             ORDER BY
+               mo.scraped_at DESC,
+               mo.confidence_score DESC,
+               mo.price_ngn ASC,
+               mo.id DESC
+           ) AS url_rank
+         FROM marketplace_offers mo
+         WHERE mo.source = $1
+           AND mo.is_active = true
+           AND mo.scraped_at >= NOW() - ($3::int * INTERVAL '1 hour')
+       )
+       SELECT
          mo.id,
          mo.phone_id,
          mo.variant_id,
@@ -257,7 +277,7 @@ export const marketplaceOfferQueries = {
          pv.ram_gb AS variant_ram_gb,
          pv.storage_gb AS variant_storage_gb,
          trusted.lowest_price_ngn AS trusted_price_ngn
-       FROM marketplace_offers mo
+       FROM ranked_offers mo
        JOIN phones p ON p.id = mo.phone_id
        JOIN brands b ON b.id = p.brand_id
        LEFT JOIN phone_variants pv ON pv.id = mo.variant_id
@@ -278,8 +298,7 @@ export const marketplaceOfferQueries = {
          ) latest_prices
          WHERE latest_prices.in_stock = true
        ) trusted ON TRUE
-       WHERE mo.source = $1
-         AND mo.is_active = true
+       WHERE mo.url_rank = 1
          AND p.is_active = true
          AND b.is_active = true
        ORDER BY
@@ -292,7 +311,7 @@ export const marketplaceOfferQueries = {
          mo.scraped_at DESC,
          mo.price_ngn ASC
        LIMIT $2`,
-      [source, Math.max(1, Math.min(limit, 50))]
+      [source, Math.max(1, Math.min(limit, 50)), safeMaxAgeHours]
     )
 
     return result.rows.map(normalizeOfferLeadRow)

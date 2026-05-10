@@ -150,7 +150,8 @@ const enrichOffer = <T extends MarketplaceOfferRow>(
   if (offer.condition_label) reasonLabels.push(`${offer.condition_label} listing`)
   else reasonLabels.push('Condition not clearly stated')
 
-  if (daysOld <= 3) reasonLabels.push('Recently synced')
+  if (daysOld <= 1) reasonLabels.push('Fresh Jiji sync')
+  else if (daysOld <= 3) reasonLabels.push('Recently synced - recheck listing')
   else if (daysOld <= 14) reasonLabels.push('Needs freshness check')
   else reasonLabels.push('Older marketplace signal')
 
@@ -238,6 +239,10 @@ export const marketplaceIntelligenceService = {
         if (left.confidence_score !== right.confidence_score) {
           return right.confidence_score - left.confidence_score
         }
+
+        const leftTime = new Date(left.scraped_at).getTime()
+        const rightTime = new Date(right.scraped_at).getTime()
+        if (leftTime !== rightTime) return rightTime - leftTime
 
         return left.price_ngn - right.price_ngn
       })

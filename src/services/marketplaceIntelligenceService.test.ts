@@ -34,10 +34,29 @@ const baseLead = (
 
 describe('marketplaceIntelligenceService', () => {
   it('diversifies the Jiji lead feed before repeating the same phone cluster', () => {
+    const scrapedAt = new Date('2026-05-10T12:00:00.000Z')
     const enriched = marketplaceIntelligenceService.enrichOffers([
-      baseLead({ id: 1, phone_id: 1, brand_name: 'OnePlus', price_ngn: 170000 }),
-      baseLead({ id: 2, phone_id: 1, brand_name: 'OnePlus', price_ngn: 195000 }),
-      baseLead({ id: 3, phone_id: 2, brand_name: 'OnePlus', price_ngn: 200000 }),
+      baseLead({
+        id: 1,
+        phone_id: 1,
+        brand_name: 'OnePlus',
+        price_ngn: 170000,
+        scraped_at: scrapedAt,
+      }),
+      baseLead({
+        id: 2,
+        phone_id: 1,
+        brand_name: 'OnePlus',
+        price_ngn: 195000,
+        scraped_at: scrapedAt,
+      }),
+      baseLead({
+        id: 3,
+        phone_id: 2,
+        brand_name: 'OnePlus',
+        price_ngn: 200000,
+        scraped_at: scrapedAt,
+      }),
       baseLead({
         id: 4,
         phone_id: 3,
@@ -46,6 +65,7 @@ describe('marketplaceIntelligenceService', () => {
         listing_title: 'Redmi Note 13 Pro 5G 256GB',
         phone_slug: 'redmi-note-13-pro-5g',
         price_ngn: 230000,
+        scraped_at: scrapedAt,
       }),
       baseLead({
         id: 5,
@@ -55,6 +75,7 @@ describe('marketplaceIntelligenceService', () => {
         listing_title: 'Tecno Pova 7 Pro 5G',
         phone_slug: 'tecno-pova-7-pro-5g',
         price_ngn: 260000,
+        scraped_at: scrapedAt,
       }),
     ])
 

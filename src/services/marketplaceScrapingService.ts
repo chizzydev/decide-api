@@ -294,12 +294,21 @@ const toAbsoluteJijiUrl = (href: string): string | null => {
   const trimmed = href.trim()
   if (!trimmed) return null
 
-  if (/^https?:\/\//i.test(trimmed)) {
-    return trimmed
-  }
+  if (/^https?:\/\//i.test(trimmed)) return canonicalizeJijiUrl(trimmed)
 
   if (!trimmed.startsWith('/')) return null
-  return `${JIJI_BASE_URL}${trimmed}`
+  return canonicalizeJijiUrl(`${JIJI_BASE_URL}${trimmed}`)
+}
+
+const canonicalizeJijiUrl = (url: string): string | null => {
+  try {
+    const parsed = new URL(url)
+    parsed.search = ''
+    parsed.hash = ''
+    return parsed.toString()
+  } catch {
+    return null
+  }
 }
 
 const isLikelyJijiPhoneUrl = (href: string): boolean => {
