@@ -38,6 +38,21 @@ export interface CompareSummary {
   strengths_b: string[]
 }
 
+export type CompareDecisionMode = 'clear' | 'close' | 'cross_os_context'
+
+export interface CompareDecisionContext {
+  mode: CompareDecisionMode
+  is_cross_os: boolean
+  overall_winner: string | null
+  score_a: number
+  score_b: number
+  row_score_a: number
+  row_score_b: number
+  category_wins_a: string[]
+  category_wins_b: string[]
+  note: string | null
+}
+
 export interface CompareOwnershipLayer {
   longevity_signal: LongevitySignal
   repair_support_signal: RepairSupportSignal
@@ -52,6 +67,7 @@ export interface CompareResult {
   phone_b: PhoneDetail
   rows: CompareRow[]
   overall_winner: string | null
+  decision_context: CompareDecisionContext
   summary: CompareSummary
   ownership: {
     phone_a: CompareOwnershipLayer
@@ -175,6 +191,320 @@ const getRowWeight = (row: CompareRow): number => {
 
     default:
       return 1
+  }
+}
+
+const scoreRows = (
+  rows: CompareRow[],
+  slug_a: string,
+  slug_b: string
+): { score_a: number; score_b: number } => {
+  let score_a = 0
+  let score_b = 0
+
+  for (const row of rows) {
+    const weight = getRowWeight(row)
+
+    if (row.winner === slug_a) score_a += weight
+    if (row.winner === slug_b) score_b += weight
+  }
+
+  return { score_a, score_b }
+}
+
+const isIos = (phone: PhoneDetail): boolean => phone.os_type === 'ios'
+
+const hasPremiumIosCase = (phone: PhoneDetail): boolean => {
+  if (!isIos(phone)) return false
+
+  const nameSignalsPremium = /\b(pro|pro max)\b/i.test(phone.name)
+  return (
+    nameSignalsPremium ||
+    (phone.score_camera >= 9 && phone.score_performance >= 9 && phone.score_build >= 9)
+  )
+}
+
+const getLocalSupportScore = (
+  value: PhoneDetail['local_support_quality']
+): number => {
+  switch (value) {
+    case 'good':
+      return 4
+    case 'fair':
+      return 2
+    case 'poor':
+      return 0
+    default:
+      return 1
+  }
+}
+
+const getGrayRiskScore = (value: PhoneDetail['gray_market_risk']): number => {
+  switch (value) {
+    case 'low':
+      return 4
+    case 'medium':
+      return 2
+    case 'high':
+      return 0
+    default:
+      return 1
+  }
+}
+
+const getOutlookScore = <T extends string>(
+  value: T,
+  scoreMap: Record<T, number | null>,
+  fallback: number = 1
+): number => scoreMap[value] ?? fallback
+
+const getEstimatedSoftwareYears = (phone: PhoneDetail): number => {
+  if (phone.android_updates_years) return phone.android_updates_years
+  if (phone.security_updates_years) return phone.security_updates_years
+
+  // Apple does not express support in Android-style update years in our catalogue.
+  // Use a conservative platform estimate so iPhone comparisons do not look weaker
+  // simply because their support model is not stored in the same field.
+  if (isIos(phone)) return 5
+
+  return 0
+}
+
+const getRelativePriceScore = (
+  ownPrice: number | null,
+  otherPrice: number | null
+): number => {
+  if (ownPrice === null || otherPrice === null || ownPrice <= 0 || otherPrice <= 0) {
+    return 0
+  }
+
+  if (ownPrice < otherPrice) {
+    return Math.min(8, ((otherPrice - ownPrice) / otherPrice) * 24)
+  }
+
+  return -Math.min(5, ((ownPrice - otherPrice) / ownPrice) * 10)
+}
+
+const getBatteryAndChargingScore = (phone: PhoneDetail): number => {
+  const batteryCapacityScore = phone.battery_mah
+    ? Math.min(4, phone.battery_mah / 1500)
+    : 0
+  const chargingScore = phone.charging_speed_w
+    ? Math.min(4, phone.charging_speed_w / 30)
+    : 0
+
+  return phone.score_battery * 2 + batteryCapacityScore + chargingScore
+}
+
+const getCameraTrustScore = (phone: PhoneDetail): number => {
+  const iosTuningBonus = isIos(phone) && phone.score_camera >= 9 ? 3 : 0
+  const videoBonus = phone.has_4k_video ? 1 : 0
+  const proCameraBonus = /\b(pro|ultra)\b/i.test(phone.name) && phone.score_camera >= 9 ? 1 : 0
+
+  return phone.score_camera * 2 + iosTuningBonus + videoBonus + proCameraBonus
+}
+
+const getPremiumExperienceScore = (phone: PhoneDetail): number => {
+  const iosPolishBonus = isIos(phone) && phone.score_performance >= 9 ? 2 : 0
+  const premiumNameBonus = /\b(pro|max|ultra)\b/i.test(phone.name) ? 1 : 0
+
+  return (
+    phone.score_performance * 1.4 +
+    phone.score_camera * 1.1 +
+    phone.score_build * 1.2 +
+    iosPolishBonus +
+    premiumNameBonus
+  )
+}
+
+const getSoftwareAndResaleScore = (
+  phone: PhoneDetail,
+  ownership: CompareOwnershipLayer
+): number => {
+  const supportScore = getOutlookScore(
+    ownership.longevity_signal.support_outlook,
+    SUPPORT_OUTLOOK_SCORE
+  )
+  const resaleScore = getOutlookScore(
+    ownership.resale_value_signal.outlook,
+    RESALE_OUTLOOK_SCORE
+  )
+  const softwareYearsScore = Math.min(6, getEstimatedSoftwareYears(phone))
+  const iosResaleBonus = isIos(phone) ? 3 : 0
+
+  return supportScore * 2 + resaleScore * 2 + softwareYearsScore + iosResaleBonus
+}
+
+const getOwnershipPracticalityScore = (
+  phone: PhoneDetail,
+  prices: CurrentPrice[],
+  ownership: CompareOwnershipLayer
+): number => {
+  const repairScore = getOutlookScore(
+    ownership.repair_support_signal.outlook,
+    REPAIR_OUTLOOK_SCORE
+  )
+  const priceConfidenceBonus = prices.length > 0 ? 1.5 : 0
+  const dualSimBonus = phone.has_dual_sim ? 0.75 : 0
+
+  return (
+    getLocalSupportScore(phone.local_support_quality) * 2 +
+    getGrayRiskScore(phone.gray_market_risk) * 2 +
+    repairScore * 1.5 +
+    priceConfidenceBonus +
+    dualSimBonus
+  )
+}
+
+interface DecisionCategory {
+  label: string
+  score_a: number
+  score_b: number
+  weight: number
+}
+
+const getDecisionCategories = (
+  phone_a: PhoneDetail,
+  phone_b: PhoneDetail,
+  focusedVariantA: CompareFocusedVariant,
+  focusedVariantB: CompareFocusedVariant,
+  ownership_a: CompareOwnershipLayer,
+  ownership_b: CompareOwnershipLayer
+): DecisionCategory[] => {
+  const aPrices = focusedVariantA.prices.length > 0 ? focusedVariantA.prices : phone_a.prices
+  const bPrices = focusedVariantB.prices.length > 0 ? focusedVariantB.prices : phone_b.prices
+  const aLowestPrice = getLowestPrice(aPrices)
+  const bLowestPrice = getLowestPrice(bPrices)
+
+  return [
+    {
+      label: 'price and value',
+      score_a: phone_a.score_value * 2 + getRelativePriceScore(aLowestPrice, bLowestPrice),
+      score_b: phone_b.score_value * 2 + getRelativePriceScore(bLowestPrice, aLowestPrice),
+      weight: 1.2,
+    },
+    {
+      label: 'premium performance feel',
+      score_a: getPremiumExperienceScore(phone_a),
+      score_b: getPremiumExperienceScore(phone_b),
+      weight: 1.1,
+    },
+    {
+      label: 'camera and video trust',
+      score_a: getCameraTrustScore(phone_a),
+      score_b: getCameraTrustScore(phone_b),
+      weight: 1.2,
+    },
+    {
+      label: 'battery and charging comfort',
+      score_a: getBatteryAndChargingScore(phone_a),
+      score_b: getBatteryAndChargingScore(phone_b),
+      weight: 1,
+    },
+    {
+      label: 'software and resale confidence',
+      score_a: getSoftwareAndResaleScore(phone_a, ownership_a),
+      score_b: getSoftwareAndResaleScore(phone_b, ownership_b),
+      weight: 1.1,
+    },
+    {
+      label: 'Nigerian ownership practicality',
+      score_a: getOwnershipPracticalityScore(phone_a, aPrices, ownership_a),
+      score_b: getOwnershipPracticalityScore(phone_b, bPrices, ownership_b),
+      weight: 1.1,
+    },
+  ]
+}
+
+const getCategoryWins = (
+  categories: DecisionCategory[]
+): {
+  category_score_a: number
+  category_score_b: number
+  wins_a: string[]
+  wins_b: string[]
+} => {
+  let category_score_a = 0
+  let category_score_b = 0
+  const wins_a: string[] = []
+  const wins_b: string[] = []
+
+  for (const category of categories) {
+    category_score_a += category.score_a * category.weight
+    category_score_b += category.score_b * category.weight
+
+    const diff = category.score_a - category.score_b
+    if (diff >= 2.5) wins_a.push(category.label)
+    if (diff <= -2.5) wins_b.push(category.label)
+  }
+
+  return { category_score_a, category_score_b, wins_a, wins_b }
+}
+
+const determineOverallDecision = (
+  rows: CompareRow[],
+  phone_a: PhoneDetail,
+  phone_b: PhoneDetail,
+  focusedVariantA: CompareFocusedVariant,
+  focusedVariantB: CompareFocusedVariant,
+  ownership_a: CompareOwnershipLayer,
+  ownership_b: CompareOwnershipLayer
+): CompareDecisionContext => {
+  const isCrossOs = phone_a.os_type !== phone_b.os_type
+  const rowScores = scoreRows(rows, phone_a.slug, phone_b.slug)
+  const categories = getDecisionCategories(
+    phone_a,
+    phone_b,
+    focusedVariantA,
+    focusedVariantB,
+    ownership_a,
+    ownership_b
+  )
+  const categoryWins = getCategoryWins(categories)
+
+  const rowWeight = isCrossOs ? 0.4 : 0.75
+  const categoryWeight = isCrossOs ? 0.6 : 0.25
+  const score_a = rowScores.score_a * rowWeight + categoryWins.category_score_a * categoryWeight
+  const score_b = rowScores.score_b * rowWeight + categoryWins.category_score_b * categoryWeight
+  const scoreDiff = Math.abs(score_a - score_b)
+  const categoryWinDiff = Math.abs(
+    categoryWins.wins_a.length - categoryWins.wins_b.length
+  )
+
+  let overall_winner: string | null = null
+  let mode: CompareDecisionMode = 'close'
+  let note: string | null = null
+
+  if (isCrossOs) {
+    const premiumIosSplit =
+      (hasPremiumIosCase(phone_a) || hasPremiumIosCase(phone_b)) &&
+      categoryWins.wins_a.length >= 2 &&
+      categoryWins.wins_b.length >= 2
+
+    if (!premiumIosSplit && scoreDiff >= 9 && categoryWinDiff >= 2) {
+      overall_winner = score_a > score_b ? phone_a.slug : phone_b.slug
+      mode = 'clear'
+    } else {
+      mode = 'cross_os_context'
+      note =
+        'Android and iPhone do not always win on the same proof points, so Decide weighs platform experience, ownership risk, resale, camera trust, and Nigerian pricing before calling a winner.'
+    }
+  } else if (scoreDiff > 4) {
+    overall_winner = score_a > score_b ? phone_a.slug : phone_b.slug
+    mode = 'clear'
+  }
+
+  return {
+    mode,
+    is_cross_os: isCrossOs,
+    overall_winner,
+    score_a: Number(score_a.toFixed(2)),
+    score_b: Number(score_b.toFixed(2)),
+    row_score_a: rowScores.score_a,
+    row_score_b: rowScores.score_b,
+    category_wins_a: categoryWins.wins_a,
+    category_wins_b: categoryWins.wins_b,
+    note,
   }
 }
 
@@ -456,27 +786,6 @@ const buildCompareRows = (
   ]
 }
 
-// Weighted overall winner.
-// Priority rows and core score rows matter more than incidental wins.
-const determineOverallWinner = (
-  rows: CompareRow[],
-  slug_a: string,
-  slug_b: string
-): string | null => {
-  let score_a = 0
-  let score_b = 0
-
-  for (const row of rows) {
-    const weight = getRowWeight(row)
-
-    if (row.winner === slug_a) score_a += weight
-    if (row.winner === slug_b) score_b += weight
-  }
-
-  if (score_a === score_b) return null
-  return score_a > score_b ? slug_a : slug_b
-}
-
 const formatCompareValue = (
   value: string | number | boolean | null
 ): string => {
@@ -500,13 +809,28 @@ const buildStrengthsForPhone = (
     })
 }
 
+const formatCategoryList = (categories: string[]): string => {
+  if (categories.length === 0) return 'buyer-fit details'
+  if (categories.length === 1) return categories[0]
+  return `${categories[0]} and ${categories[1]}`
+}
+
 const buildSummary = (
   rows: CompareRow[],
   phone_a: PhoneDetail,
   phone_b: PhoneDetail,
-  overall_winner: string | null
+  decision: CompareDecisionContext
 ): CompareSummary => {
-  if (!overall_winner) {
+  if (!decision.overall_winner) {
+    if (decision.mode === 'cross_os_context') {
+      return {
+        headline: 'This is a context call, not a simple spec win',
+        subheadline: `${phone_a.name} is stronger for ${formatCategoryList(decision.category_wins_a)}, while ${phone_b.name} is stronger for ${formatCategoryList(decision.category_wins_b)}. Use this as a buyer-fit comparison instead of treating one platform as automatically better.`,
+        strengths_a: buildStrengthsForPhone(rows, phone_a.slug, 'a'),
+        strengths_b: buildStrengthsForPhone(rows, phone_b.slug, 'b'),
+      }
+    }
+
     return {
       headline: 'This comparison is very close',
       subheadline:
@@ -516,12 +840,19 @@ const buildSummary = (
     }
   }
 
-  const winner = overall_winner === phone_a.slug ? phone_a : phone_b
-  const loser = overall_winner === phone_a.slug ? phone_b : phone_a
+  const winner = decision.overall_winner === phone_a.slug ? phone_a : phone_b
+  const loser = decision.overall_winner === phone_a.slug ? phone_b : phone_a
+  const loserWins =
+    loser.slug === phone_a.slug ? decision.category_wins_a : decision.category_wins_b
+
+  const subheadline =
+    decision.is_cross_os && loserWins.length >= 2
+      ? `${winner.name} has the stronger overall case for this buyer-fit lens, but ${loser.name} is still stronger for ${loserWins.slice(0, 2).join(' and ')}.`
+      : `${winner.name} has the cleaner overall case because it wins the categories Decide weights most for this comparison.`
 
   return {
     headline: `${winner.name} comes out ahead overall`,
-    subheadline: `${winner.name} wins more of the rows Decide weights heavily right now, but ${loser.name} still has a few reasons buyers may prefer it.`,
+    subheadline,
     strengths_a: buildStrengthsForPhone(rows, phone_a.slug, 'a'),
     strengths_b: buildStrengthsForPhone(rows, phone_b.slug, 'b'),
   }
@@ -558,16 +889,31 @@ export const compareService = {
       ownership.phone_a,
       ownership.phone_b
     )
-    const overall_winner = determineOverallWinner(rows, phone_a.slug, phone_b.slug)
+    const decision_context = determineOverallDecision(
+      rows,
+      phone_a,
+      phone_b,
+      focused_variants.phone_a,
+      focused_variants.phone_b,
+      ownership.phone_a,
+      ownership.phone_b
+    )
 
     return {
       phone_a,
       phone_b,
       rows,
-      overall_winner,
-      summary: buildSummary(rows, phone_a, phone_b, overall_winner),
+      overall_winner: decision_context.overall_winner,
+      decision_context,
+      summary: buildSummary(rows, phone_a, phone_b, decision_context),
       ownership,
       focused_variants,
     }
   },
+}
+
+export const compareServiceInternals = {
+  buildCompareRows,
+  buildSummary,
+  determineOverallDecision,
 }

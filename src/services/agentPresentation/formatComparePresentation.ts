@@ -128,6 +128,10 @@ const getLosingRows = (result: CompareResult) => {
 }
 
 const buildTitle = (result: CompareResult): string => {
+  if (result.decision_context?.mode === 'cross_os_context') {
+    return result.summary.headline
+  }
+
   if (result.overall_winner === result.phone_a.slug) {
     return `${result.phone_a.name} comes out on top`
   }
@@ -140,6 +144,10 @@ const buildTitle = (result: CompareResult): string => {
 }
 
 const buildSummary = (result: CompareResult): string => {
+  if (result.decision_context?.mode === 'cross_os_context') {
+    return result.summary.subheadline
+  }
+
   const winnerPhone = getWinnerPhone(result)
   const loserPhone = getLoserPhone(result)
 
@@ -229,7 +237,18 @@ const buildReasons = (result: CompareResult): string[] => {
   const winner = getWinnerPhone(result)
   const loser = getLoserPhone(result)
 
-  if (!winner || !loser) return []
+  if (!winner || !loser) {
+    if (result.decision_context?.mode !== 'cross_os_context') return []
+
+    const aWins = result.decision_context.category_wins_a
+      .slice(0, 2)
+      .map((label) => `${result.phone_a.name} is stronger for ${label}`)
+    const bWins = result.decision_context.category_wins_b
+      .slice(0, 2)
+      .map((label) => `${result.phone_b.name} is stronger for ${label}`)
+
+    return [...aWins, ...bWins].slice(0, 4)
+  }
 
   return winningRows.slice(0, 4).map((row) => {
     const a = row.phone_a_value

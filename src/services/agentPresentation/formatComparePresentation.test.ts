@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { formatComparePresentation } from './formatComparePresentation'
-import { CompareResult } from '../compareService'
+import type { CompareResult } from '../compareService'
 
 const mockResult = {
   phone_a: {
@@ -45,7 +45,47 @@ const mockResult = {
     },
   ],
   overall_winner: 'redmi-note-13',
-} as CompareResult
+  decision_context: {
+    mode: 'clear',
+    is_cross_os: false,
+    overall_winner: 'redmi-note-13',
+    score_a: 10,
+    score_b: 15,
+    row_score_a: 0,
+    row_score_b: 5,
+    category_wins_a: [],
+    category_wins_b: ['camera and video trust'],
+    note: null,
+  },
+  summary: {
+    headline: 'Redmi Note 13 comes out ahead overall',
+    subheadline: 'Redmi Note 13 has the cleaner overall case.',
+    strengths_a: [],
+    strengths_b: ['Camera: Very Good'],
+  },
+  ownership: {
+    phone_a: {} as CompareResult['ownership']['phone_a'],
+    phone_b: {} as CompareResult['ownership']['phone_b'],
+  },
+  focused_variants: {
+    phone_a: {
+      id: null,
+      label: null,
+      ram_gb: null,
+      storage_gb: null,
+      is_default: true,
+      prices: [],
+    },
+    phone_b: {
+      id: null,
+      label: null,
+      ram_gb: null,
+      storage_gb: null,
+      is_default: true,
+      prices: [],
+    },
+  },
+} as unknown as CompareResult
 
 describe('formatComparePresentation', () => {
   it('returns a valid comparison presentation', () => {
