@@ -38,7 +38,7 @@ const getPasswordResetBaseUrl = (): string => {
     return `http://127.0.0.1:${env.PORT}/reset-password`
   }
 
-  return `${stripTrailingSlash(env.FRONTEND_URL)}/reset-password`
+  return `${stripTrailingSlash(env.PUBLIC_FRONTEND_URL)}/reset-password`
 }
 
 const getPasswordResetUrl = (token: string): string => {
@@ -50,7 +50,7 @@ const getPasswordResetUrl = (token: string): string => {
 
 const getAlertPhoneUrl = (alert: TriggeredAlert): string => {
   const slug = alert.matched_phone_slug ?? alert.phone_slug
-  const base = `${env.FRONTEND_URL}/phones/${slug}`
+  const base = `${env.PUBLIC_FRONTEND_URL}/phones/${slug}`
 
   return alert.variant_id
     ? `${base}?variant_id=${alert.variant_id}#variant-pricing`
@@ -63,7 +63,7 @@ const buildPriceAlertHtml = (alert: TriggeredAlert): string => {
   const targetPrice = formatNaira(alert.target_price)
   const phoneUrl = getAlertPhoneUrl(alert)
   const storeUrl = alert.store_url ?? phoneUrl
-  const manageUrl = `${env.FRONTEND_URL}/alerts`
+  const manageUrl = `${env.PUBLIC_FRONTEND_URL}/alerts`
   const phoneDisplayName = alert.variant_label
     ? `${alert.matched_phone_name ?? alert.phone_name} (${alert.variant_label})`
     : alert.matched_phone_name ?? alert.phone_name
@@ -201,7 +201,7 @@ Store: ${storeName}
 Buy now: ${storeUrl}
 View on Decide: ${phoneUrl}
 
-Manage your alerts: ${env.FRONTEND_URL}/alerts
+Manage your alerts: ${env.PUBLIC_FRONTEND_URL}/alerts
 
 You set this alert on Decide - Nigeria's smartest phone advisor.
   `.trim()

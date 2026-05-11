@@ -26,6 +26,7 @@ const envSchema = z.object({
   DATABASE_POOL_MAX: optionalPositiveIntWithDefault(defaultDatabasePoolMax),
 
   FRONTEND_URL: z.string().min(1, 'FRONTEND_URL is required'),
+  PUBLIC_FRONTEND_URL: optionalNonEmptyString.pipe(z.string().url().optional()),
   API_PUBLIC_URL: optionalNonEmptyString.pipe(z.string().url().optional()),
   PASSWORD_RESET_URL_BASE: optionalNonEmptyString,
 
@@ -81,6 +82,29 @@ const mobileRefreshTokenSecret =
     ? undefined
     : 'decide-mobile-refresh-dev-secret-change-before-production')
 
+const stripTrailingSlash = (value: string): string => value.replace(/\/+$/, '')
+
+const isVercelAppUrl = (value: string): boolean => {
+  try {
+    return new URL(value).hostname.toLowerCase().endsWith('.vercel.app')
+  } catch {
+    return false
+  }
+}
+
+const publicFrontendUrl =
+  result.data.PUBLIC_FRONTEND_URL ??
+  (result.data.NODE_ENV === 'production' && isVercelAppUrl(result.data.FRONTEND_URL)
+    ? 'https://www.decide.com.ng'
+    : result.data.FRONTEND_URL)
+
+const rawPasswordResetUrlBase = result.data.PASSWORD_RESET_URL_BASE?.trim()
+const passwordResetUrlBase =
+  rawPasswordResetUrlBase &&
+  !(result.data.NODE_ENV === 'production' && isVercelAppUrl(rawPasswordResetUrlBase))
+    ? stripTrailingSlash(rawPasswordResetUrlBase)
+    : undefined
+
 if (!mobileAccessTokenSecret || !mobileRefreshTokenSecret) {
   console.error('\nMissing required mobile auth secrets for production.\n')
   console.error('Set MOBILE_ACCESS_TOKEN_SECRET and MOBILE_REFRESH_TOKEN_SECRET in your .env file.\n')
@@ -89,6 +113,9 @@ if (!mobileAccessTokenSecret || !mobileRefreshTokenSecret) {
 
 export const env = {
   ...result.data,
+  FRONTEND_URL: stripTrailingSlash(result.data.FRONTEND_URL),
+  PUBLIC_FRONTEND_URL: stripTrailingSlash(publicFrontendUrl),
+  PASSWORD_RESET_URL_BASE: passwordResetUrlBase,
   GOOGLE_CLIENT_IDS: result.data.GOOGLE_CLIENT_IDS
     ? result.data.GOOGLE_CLIENT_IDS.split(',')
         .map((value) => value.trim())

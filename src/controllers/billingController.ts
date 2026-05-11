@@ -59,7 +59,7 @@ export const handleAlertPremiumReturn = asyncHandler(
     const reference = getReturnReference(req)
 
     if (!reference) {
-      res.redirect(`${env.FRONTEND_URL}/alerts?upgrade=missing_reference`)
+      res.redirect(`${env.PUBLIC_FRONTEND_URL}/alerts?upgrade=missing_reference`)
       return
     }
 
@@ -67,11 +67,11 @@ export const handleAlertPremiumReturn = asyncHandler(
       const result = await alertBillingService.verifyPremiumCheckout(reference)
       const status = result.status === 'successful' ? 'success' : 'failed'
       res.redirect(
-        `${env.FRONTEND_URL}/alerts?upgrade=${status}&reference=${encodeURIComponent(reference)}`
+        `${env.PUBLIC_FRONTEND_URL}/alerts?upgrade=${status}&reference=${encodeURIComponent(reference)}`
       )
     } catch {
       res.redirect(
-        `${env.FRONTEND_URL}/alerts?upgrade=failed&reference=${encodeURIComponent(reference)}`
+        `${env.PUBLIC_FRONTEND_URL}/alerts?upgrade=failed&reference=${encodeURIComponent(reference)}`
       )
     }
   }
