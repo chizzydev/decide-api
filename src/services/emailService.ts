@@ -17,6 +17,27 @@ const formatStoreName = (store: string): string =>
 
 const stripTrailingSlash = (value: string): string => value.replace(/\/+$/, '')
 
+const ensurePasswordResetPath = (value: string): string => {
+  const cleaned = stripTrailingSlash(value.trim())
+
+  try {
+    const url = new URL(cleaned)
+    const normalizedPath = stripTrailingSlash(url.pathname)
+
+    if (normalizedPath.toLowerCase().endsWith('/reset-password')) {
+      return stripTrailingSlash(url.toString())
+    }
+
+    url.pathname = `${normalizedPath}/reset-password`
+
+    return stripTrailingSlash(url.toString())
+  } catch {
+    return cleaned.toLowerCase().endsWith('/reset-password')
+      ? cleaned
+      : `${cleaned}/reset-password`
+  }
+}
+
 const isLocalHttpUrl = (value: string): boolean =>
   /^https?:\/\/(localhost|127(?:\.\d+){0,2}\.\d+)(:\d+)?$/i.test(value.trim())
 
@@ -30,7 +51,7 @@ const escapeHtml = (value: string): string =>
 
 const getPasswordResetBaseUrl = (): string => {
   if (env.PASSWORD_RESET_URL_BASE?.trim()) {
-    return stripTrailingSlash(env.PASSWORD_RESET_URL_BASE.trim())
+    return ensurePasswordResetPath(env.PASSWORD_RESET_URL_BASE)
   }
 
   if (isLocalHttpUrl(env.FRONTEND_URL)) {
@@ -38,7 +59,7 @@ const getPasswordResetBaseUrl = (): string => {
     return `http://127.0.0.1:${env.PORT}/reset-password`
   }
 
-  return `${stripTrailingSlash(env.PUBLIC_FRONTEND_URL)}/reset-password`
+  return ensurePasswordResetPath(env.PUBLIC_FRONTEND_URL)
 }
 
 const getPasswordResetUrl = (token: string): string => {
