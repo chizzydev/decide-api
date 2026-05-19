@@ -8,6 +8,7 @@ import { runPriceSync }    from './priceSync'
 import { runMarketplaceSync } from './marketplaceSync'
 import { runAlertChecker } from './alertChecker'
 import { runDataSync }     from './dataSync'
+import { env } from '../config/env'
 
 // Validates a cron expression before scheduling.
 // Prevents a typo in a schedule string from silently failing.
@@ -38,13 +39,23 @@ const schedule = (
 }
 
 export const startJobs = (): void => {
+  const scheduledScrapingEnabled = env.SCHEDULED_SCRAPING_ENABLED === 'true'
+
   // Price sync — runs every 6 hours
   // 0 */6 * * * = at minute 0 of every 6th hour
-  schedule('0 */6 * * *', 'priceSync', runPriceSync)
+  if (scheduledScrapingEnabled) {
+    schedule('0 */6 * * *', 'priceSync', runPriceSync)
+  } else {
+    console.log('[jobs] Skipped: priceSync — scheduled scraping is disabled')
+  }
 
   // Marketplace sync runs after trusted stores, but stays a separate lane.
   // Jiji is not trusted retail truth, yet it should update as a normal market feed.
-  schedule('15 */6 * * *', 'marketplaceSync', runMarketplaceSync)
+  if (scheduledScrapingEnabled) {
+    schedule('15 */6 * * *', 'marketplaceSync', runMarketplaceSync)
+  } else {
+    console.log('[jobs] Skipped: marketplaceSync — scheduled scraping is disabled')
+  }
 
   // Alert checker — runs 30 minutes after every price sync
   // This gap ensures trusted and marketplace prices are updated before alerts are checked

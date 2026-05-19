@@ -191,9 +191,11 @@ export const priceRadarService = {
   ): Promise<PriceDropRadarResponse> => {
     const deals = await priceQueries.findPriceDropRadar(filters)
     const uniqueSlugs = Array.from(new Set(deals.map((deal) => deal.phone_slug)))
-    const ownershipEntries = await Promise.all(
-      uniqueSlugs.map(async (slug) => [slug, await buildOwnershipSignals(slug)] as const)
-    )
+    const ownershipEntries: Array<readonly [string, MarketOwnershipSignals | null]> = []
+
+    for (const slug of uniqueSlugs) {
+      ownershipEntries.push([slug, await buildOwnershipSignals(slug)] as const)
+    }
     const ownershipBySlug = new Map(ownershipEntries)
     const enrichedDeals = deals.map((deal) => ({
       ...deal,

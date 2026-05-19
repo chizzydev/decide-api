@@ -24,6 +24,7 @@ const envSchema = z.object({
   DATABASE_CONNECT_RETRIES: z.coerce.number().int().positive().default(5),
   DATABASE_CONNECT_RETRY_DELAY_MS: z.coerce.number().int().positive().default(3000),
   DATABASE_POOL_MAX: optionalPositiveIntWithDefault(defaultDatabasePoolMax),
+  SCHEDULED_SCRAPING_ENABLED: z.enum(['true', 'false']).default('false'),
 
   FRONTEND_URL: z.string().min(1, 'FRONTEND_URL is required'),
   PUBLIC_FRONTEND_URL: optionalNonEmptyString.pipe(z.string().url().optional()),
