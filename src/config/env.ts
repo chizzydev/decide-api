@@ -25,6 +25,9 @@ const envSchema = z.object({
   DATABASE_CONNECT_RETRY_DELAY_MS: z.coerce.number().int().positive().default(3000),
   DATABASE_POOL_MAX: optionalPositiveIntWithDefault(defaultDatabasePoolMax),
   SCHEDULED_SCRAPING_ENABLED: z.enum(['true', 'false']).default('false'),
+  MANUAL_SCRAPING_ENABLED: z
+    .enum(['true', 'false'])
+    .default(process.env.NODE_ENV === 'production' ? 'false' : 'true'),
 
   FRONTEND_URL: z.string().min(1, 'FRONTEND_URL is required'),
   PUBLIC_FRONTEND_URL: optionalNonEmptyString.pipe(z.string().url().optional()),
@@ -32,7 +35,9 @@ const envSchema = z.object({
   PASSWORD_RESET_URL_BASE: optionalNonEmptyString,
 
   SENTRY_DSN: optionalNonEmptyString,
-  SENTRY_ENABLED: z.enum(['true', 'false']).default('true'),
+  SENTRY_ENABLED: z
+    .enum(['true', 'false'])
+    .default(process.env.NODE_ENV === 'production' ? 'true' : 'false'),
   SENTRY_TRACES_SAMPLE_RATE: z.coerce.number().min(0).max(1).default(0.05),
 
   KORA_SECRET_KEY: optionalNonEmptyString,

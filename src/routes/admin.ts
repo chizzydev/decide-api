@@ -30,13 +30,26 @@ import {
   replacePhoneSearchAliases,
   sanitizePhoneSearchAliases,
 } from '../services/phoneSearchAliasService'
+import { env } from '../config/env'
 import { AppError } from '../utils/AppError'
 
 export const adminRoutes = Router()
 
 const TRACKED_PRICE_STORES = ['jumia', 'slot'] as const
 const TRACKED_PRICE_STORE_SET = new Set<string>(TRACKED_PRICE_STORES)
+let priceSyncRunning = false
 let marketplaceCatalogSyncRunning = false
+
+const sendManualScrapingDisabled = (res: Response): void => {
+  res.status(403).json({
+    success: false,
+    status: 'disabled',
+    message:
+      'Manual scraping is disabled in this environment. Run it from localhost or set MANUAL_SCRAPING_ENABLED=true intentionally.',
+  })
+}
+
+const manualScrapingEnabled = (): boolean => env.MANUAL_SCRAPING_ENABLED === 'true'
 
 const normalizeAdminPhoneText = (value: unknown): string =>
   String(value ?? '')
@@ -834,12 +847,47 @@ adminRoutes.get('/audit-events/security-overview', async (req, res) => {
 })
 
 adminRoutes.post('/sync-prices', async (_req, res) => {
+  if (!manualScrapingEnabled()) {
+    sendManualScrapingDisabled(res)
+    return
+  }
+
+  if (priceSyncRunning) {
+    res.status(409).json({
+      success: false,
+      status: 'running',
+      message: 'A full price sync is already running. Watch the API terminal for progress.',
+    })
+    return
+  }
+
+  priceSyncRunning = true
   console.log('[admin] Manual price sync triggered')
-  runPriceSync().catch((err) => console.error('[admin] Manual sync error:', err))
-  res.json({ success: true, message: 'Price sync started. Watch server logs.' })
+
+  void runPriceSync()
+    .then(() => {
+      console.log('[admin] Manual price sync finished.')
+    })
+    .catch((err) => {
+      console.error('[admin] Manual sync error:', err)
+    })
+    .finally(() => {
+      priceSyncRunning = false
+    })
+
+  res.json({
+    success: true,
+    status: 'started',
+    message: 'Price sync started. Watch server logs.',
+  })
 })
 
 adminRoutes.post('/sync-marketplace/jiji', async (_req, res) => {
+  if (!manualScrapingEnabled()) {
+    sendManualScrapingDisabled(res)
+    return
+  }
+
   console.log('[admin] Manual Jiji marketplace sync triggered')
   runMarketplaceSync().catch((err) =>
     console.error('[admin] Manual Jiji marketplace sync error:', err)
@@ -851,6 +899,11 @@ adminRoutes.post('/sync-marketplace/jiji', async (_req, res) => {
 })
 
 adminRoutes.post('/test-scraper', async (req, res) => {
+  if (!manualScrapingEnabled()) {
+    sendManualScrapingDisabled(res)
+    return
+  }
+
   const { phone_name } = req.body as { phone_name?: string }
   if (!phone_name) {
     res.status(400).json({ success: false, message: 'phone_name required in body' })
@@ -871,6 +924,11 @@ adminRoutes.post('/test-scraper', async (req, res) => {
 // Runs the variant-aware sync path for a single phone on demand, then
 // returns the latest saved current prices for admin review.
 adminRoutes.post('/test-and-save', async (req, res) => {
+  if (!manualScrapingEnabled()) {
+    sendManualScrapingDisabled(res)
+    return
+  }
+
   const { phone_name } = req.body as { phone_name?: string }
   if (!phone_name) {
     res.status(400).json({ success: false, message: 'phone_name required in body' })
@@ -959,6 +1017,11 @@ adminRoutes.post('/test-and-save', async (req, res) => {
 // ── Price Management ───────────────────────────────────────────────────────
 
 adminRoutes.post('/test-marketplace-scraper', async (req, res) => {
+  if (!manualScrapingEnabled()) {
+    sendManualScrapingDisabled(res)
+    return
+  }
+
   const { phone_name } = req.body as { phone_name?: string }
   if (!phone_name) {
     res.status(400).json({ success: false, message: 'phone_name required in body' })
@@ -989,6 +1052,11 @@ adminRoutes.post('/test-marketplace-scraper', async (req, res) => {
 })
 
 adminRoutes.post('/marketplace-offers/sync', async (req, res) => {
+  if (!manualScrapingEnabled()) {
+    sendManualScrapingDisabled(res)
+    return
+  }
+
   const { phone_id, phone_name } = req.body as {
     phone_id?: number | string
     phone_name?: string
@@ -1019,6 +1087,11 @@ adminRoutes.post('/marketplace-offers/sync', async (req, res) => {
 })
 
 adminRoutes.post('/marketplace-offers/sync-all', async (_req, res) => {
+  if (!manualScrapingEnabled()) {
+    sendManualScrapingDisabled(res)
+    return
+  }
+
   if (marketplaceCatalogSyncRunning) {
     res.status(409).json({
       success: false,
@@ -1723,6 +1796,11 @@ adminRoutes.post('/slug-audit/fix', async (req, res) => {
 // Body: { os_type?: 'android'|'ios', brand_slug?: string }
 adminRoutes.post('/sync-prices/scoped', async (req, res) => {
   try {
+    if (!manualScrapingEnabled()) {
+      sendManualScrapingDisabled(res)
+      return
+    }
+
     const { os_type, brand_slug } = req.body as { os_type?: string; brand_slug?: string }
 
     if (!os_type && !brand_slug) {
