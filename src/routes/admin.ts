@@ -853,6 +853,7 @@ adminRoutes.post('/sync-prices', async (_req, res) => {
   }
 
   if (priceSyncRunning) {
+    console.warn('[admin] Ignored full price sync trigger because one is already running.')
     res.status(409).json({
       success: false,
       status: 'running',
@@ -1093,6 +1094,9 @@ adminRoutes.post('/marketplace-offers/sync-all', async (_req, res) => {
   }
 
   if (marketplaceCatalogSyncRunning) {
+    console.warn(
+      '[marketplaceSync] Ignored full Jiji marketplace sync trigger because one is already running.'
+    )
     res.status(409).json({
       success: false,
       status: 'running',

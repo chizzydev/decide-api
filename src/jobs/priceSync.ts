@@ -520,6 +520,7 @@ const syncOne = async (
 // ── Main export ────────────────────────────────────────────────────────────
 
 export const runPriceSync = async (): Promise<void> => {
+  console.log('[priceSync] Loading active phone queue for full sync.')
   const phoneIds = await getAllPhoneIds()
 
   if (phoneIds.length === 0) {
