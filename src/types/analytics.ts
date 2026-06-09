@@ -37,4 +37,16 @@ export interface AnalyticsOverview {
     event_name: string
     count: number
   }>
+  top_referrers: Array<{
+    referrer: string
+    count: number
+  }>
+  top_landing_pages: Array<{
+    path: string
+    count: number
+  }>
+  top_utm_sources: Array<{
+    source: string
+    count: number
+  }>
 }
