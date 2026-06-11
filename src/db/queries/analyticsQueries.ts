@@ -126,15 +126,17 @@ export const analyticsQueries = {
          LIMIT 8`
       ),
       pool.query<{ source: string; count: string }>(
-        `SELECT substring(path from '[?&]utm_source=([^&#]+)') AS source,
-                COUNT(*) AS count
-         FROM analytics_events
-         WHERE event_name = 'page_view'
-           AND path IS NOT NULL
-           AND path LIKE '%utm_source=%'
-           AND created_at >= NOW() - INTERVAL '24 hours'
+        `SELECT source, COUNT(*) AS count
+         FROM (
+           SELECT substring(path from '[?&]utm_source=([^&#]+)') AS source
+           FROM analytics_events
+           WHERE event_name = 'page_view'
+             AND path IS NOT NULL
+             AND path LIKE '%utm_source=%'
+             AND created_at >= NOW() - INTERVAL '24 hours'
+         ) tagged_views
+         WHERE source IS NOT NULL
          GROUP BY source
-         HAVING substring(path from '[?&]utm_source=([^&#]+)') IS NOT NULL
          ORDER BY COUNT(*) DESC, source ASC
          LIMIT 8`
       ),
