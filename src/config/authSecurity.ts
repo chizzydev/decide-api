@@ -2,7 +2,7 @@ export const authSecurityPolicy = {
   login: {
     windowMinutes: 15,
     maxFailuresPerEmail: 5,
-    maxFailuresPerIp: 12,
+    maxFailuresPerIp: 8,
     blockMinutes: 15,
   },
   passwordResetRequest: {

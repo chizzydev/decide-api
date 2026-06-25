@@ -53,6 +53,36 @@ describe('authSecurityService', () => {
     )
   })
 
+  it('blocks login password spraying after repeated failures from the same IP', async () => {
+    vi.mocked(auditEventQueries.getSecuritySignalCounts).mockResolvedValue({
+      total: 8,
+      ip_count: 8,
+      email_count: 1,
+    })
+
+    await expect(
+      authSecurityService.assertLoginAttemptAllowed({
+        email: 'fresh-target@example.com',
+        ip: '203.0.113.50',
+        method: 'POST',
+        path: '/api/v1/mobile-auth/login',
+      })
+    ).rejects.toMatchObject({
+      statusCode: 429,
+      message:
+        'Too many failed sign-in attempts from this network. Please wait 15 minutes and try again.',
+    })
+
+    expect(auditLogger.warn).toHaveBeenCalledWith(
+      'auth_security.login_temporarily_blocked',
+      expect.objectContaining({
+        email: 'fresh-target@example.com',
+        reason: 'ip_failure_threshold_reached',
+        ip_failures: 8,
+      })
+    )
+  })
+
   it('blocks password reset requests after the IP threshold is reached', async () => {
     vi.mocked(auditEventQueries.getSecuritySignalCounts).mockResolvedValue({
       total: 8,
