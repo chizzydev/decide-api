@@ -57,11 +57,28 @@ describe('Alert Pro policy', () => {
 
   it('does not mix Jiji into trusted exact alert matching', () => {
     const querySource = readSource('src/db/queries/alertQueries.ts')
-    const exactQuery = querySource.slice(querySource.indexOf('findTriggerable'))
+    const exactQuery = querySource.slice(
+      querySource.indexOf('findTriggerable'),
+      querySource.indexOf('findSmartTriggerable')
+    )
 
     expect(exactQuery).toContain("pr.store IN ('jumia', 'slot')")
     expect(exactQuery).toContain('pr.in_stock = true')
     expect(exactQuery).toContain("a.store IS DISTINCT FROM 'jiji'")
-    expect(exactQuery).toContain('findSmartTriggerable')
+    expect(exactQuery).toContain("CASE WHEN pr.store = 'jiji' THEN 'exact_marketplace'")
+    expect(exactQuery).not.toContain(
+      "AND a.store IS DISTINCT FROM 'jiji'\n         AND p.is_active = true"
+    )
+  })
+
+  it('marks exact Jiji alerts as triggered after their notification is sent', () => {
+    const serviceSource = readSource('src/services/alertService.ts')
+
+    expect(serviceSource).toContain(
+      "alert.alert_kind === 'exact_marketplace'"
+    )
+    expect(serviceSource.indexOf('markNotificationSent')).toBeLessThan(
+      serviceSource.indexOf('markTriggered')
+    )
   })
 })

@@ -342,7 +342,6 @@ export const alertQueries = {
        ) pr ON true
        WHERE a.is_active = true
          AND a.triggered_at IS NULL
-         AND a.store IS DISTINCT FROM 'jiji'
          AND p.is_active = true
          AND b.is_active = true`,
     )

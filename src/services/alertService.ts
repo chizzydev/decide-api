@@ -18,6 +18,10 @@ const MAX_NEARBY_ALERT_EMAILS_PER_RECIPIENT_PER_CHECK = 2
 const isNearbyAlert = (alert: TriggeredAlert): boolean =>
   alert.alert_kind === 'nearby_trusted' || alert.alert_kind === 'nearby_marketplace'
 
+const isExactAlert = (alert: TriggeredAlert): boolean =>
+  alert.alert_kind === 'exact_trusted' ||
+  alert.alert_kind === 'exact_marketplace'
+
 export const alertService = {
   createOwnedAlert: async (input: CreateOwnedAlertInput): Promise<PriceAlert> => {
     const phone = await phoneQueries.findById(input.phone_id)
@@ -303,10 +307,13 @@ export const alertService = {
         }
 
         await emailService.sendPriceAlert(triggered)
-        if (triggered.alert_kind === 'exact_trusted') {
-          await alertQueries.markTriggered(triggered.alert_id)
-        } else if (notificationId != null) {
+
+        if (notificationId != null) {
           await alertQueries.markNotificationSent(notificationId)
+        }
+
+        if (isExactAlert(triggered)) {
+          await alertQueries.markTriggered(triggered.alert_id)
         }
 
         if (isNearby) {
