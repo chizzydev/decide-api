@@ -13,8 +13,10 @@ import {
   register,
   login,
   forgotPassword,
+  resendVerification,
   resetPassword,
   updateProfileAuthenticated,
+  verifyEmail,
   changePasswordAuthenticated,
   deleteAccountAuthenticated,
 } from '../controllers/authController'
@@ -28,16 +30,20 @@ import {
 import {
   changePasswordSchema,
   deleteAccountSchema,
+  resendVerificationSchema,
   registerSchema,
   forgotPasswordSchema,
   loginSchema,
   resetPasswordSchema,
   updateProfileSchema,
+  verifyEmailSchema,
 } from '../validators/authValidator'
 
 export const authRoutes = Router()
 
 authRoutes.post('/register',        defaultLimiter, validateBody(registerSchema),        register)
+authRoutes.post('/verify-email',    resetPasswordLimiter, validateBody(verifyEmailSchema), verifyEmail)
+authRoutes.post('/resend-verification', forgotPasswordLimiter, validateBody(resendVerificationSchema), resendVerification)
 authRoutes.post('/login',           defaultLimiter, validateBody(loginSchema), login)
 authRoutes.post('/forgot-password', forgotPasswordLimiter, validateBody(forgotPasswordSchema),  forgotPassword)
 authRoutes.post('/reset-password',  resetPasswordLimiter, validateBody(resetPasswordSchema),   resetPassword)

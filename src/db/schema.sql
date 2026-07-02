@@ -342,6 +342,21 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_users_google_sub_unique
   WHERE google_sub IS NOT NULL;
 
 -- =============================================================
+-- USERS EMAIL VERIFICATION
+-- Brand-new credentials users must verify email before sign-in.
+-- Existing users are grandfathered by migration 025.
+-- =============================================================
+
+ALTER TABLE IF EXISTS users
+  ADD COLUMN IF NOT EXISTS email_verified_at TIMESTAMPTZ,
+  ADD COLUMN IF NOT EXISTS email_verification_token TEXT,
+  ADD COLUMN IF NOT EXISTS email_verification_expires TIMESTAMPTZ;
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email_verification_token_unique
+  ON users (email_verification_token)
+  WHERE email_verification_token IS NOT NULL;
+
+-- =============================================================
 -- AUDIT_EVENTS
 -- Structured security/event log for account-sensitive actions.
 -- =============================================================

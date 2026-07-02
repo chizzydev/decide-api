@@ -14,6 +14,9 @@ export interface User {
   role:          UserRole
   reset_token:   string | null
   reset_expires: Date | null
+  email_verified_at: Date | null
+  email_verification_token: string | null
+  email_verification_expires: Date | null
   created_at:    Date
 }
 

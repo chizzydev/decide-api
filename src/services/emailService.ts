@@ -69,6 +69,9 @@ const getPasswordResetUrl = (token: string): string => {
   return `${base}${separator}token=${encodeURIComponent(token)}`
 }
 
+const getEmailVerificationUrl = (token: string): string =>
+  `${env.PUBLIC_FRONTEND_URL}/verify-email?token=${encodeURIComponent(token)}`
+
 const getAlertPhoneUrl = (alert: TriggeredAlert): string => {
   const slug = alert.matched_phone_slug ?? alert.phone_slug
   const base = `${env.PUBLIC_FRONTEND_URL}/phones/${slug}`
@@ -314,6 +317,91 @@ If you did not request this, you can safely ignore this email and your password 
   `.trim()
 }
 
+const buildEmailVerificationHtml = (name: string, token: string): string => {
+  const verifyUrl = getEmailVerificationUrl(token)
+  const firstName = name.split(' ')[0] || 'there'
+
+  return `
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Verify your email - Decide</title>
+</head>
+<body style="margin:0;padding:24px 16px;background:#F8FAFC;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;color:#0F172A;">
+  <table width="100%" cellpadding="0" cellspacing="0" style="max-width:560px;margin:0 auto;">
+    <tr>
+      <td style="padding:0 0 16px 0;">
+        <p style="margin:0;font-size:28px;font-weight:800;color:#0F172A;letter-spacing:-0.03em;">
+          deci<span style="color:#14B8A6;">de</span>
+        </p>
+      </td>
+    </tr>
+    <tr>
+      <td style="background:#FFFFFF;border:1px solid #E2E8F0;border-radius:24px;padding:32px;">
+        <p style="margin:0 0 10px;font-size:12px;font-weight:800;letter-spacing:0.14em;text-transform:uppercase;color:#0D9488;">Email verification</p>
+        <h1 style="margin:0 0 14px;font-size:28px;font-weight:800;color:#0F172A;line-height:1.2;letter-spacing:-0.03em;">
+          Hi ${escapeHtml(firstName)}, verify your Decide account
+        </h1>
+        <p style="margin:0 0 18px;font-size:15px;color:#334155;line-height:1.7;">
+          Thanks for creating a Decide account. Verify this email before signing in so we can protect your alerts, saved phones, and account activity.
+        </p>
+        <table width="100%" cellpadding="0" cellspacing="0" style="background:#ECFEFF;border:1px solid #99F6E4;border-radius:16px;margin:0 0 24px 0;">
+          <tr>
+            <td style="padding:18px 20px;">
+              <p style="margin:0 0 6px 0;font-size:13px;font-weight:800;color:#0D9488;">Security note</p>
+              <p style="margin:0;font-size:13px;line-height:1.6;color:#334155;">
+                This verification link expires in 24 hours. If you did not create this account, you can ignore this email.
+              </p>
+            </td>
+          </tr>
+        </table>
+        <a href="${escapeHtml(verifyUrl)}" style="display:block;background:#14B8A6;color:#FFFFFF;text-decoration:none;text-align:center;font-size:16px;font-weight:800;padding:16px 24px;border-radius:14px;margin-bottom:16px;">
+          Verify email
+        </a>
+        <p style="margin:0 0 24px 0;font-size:13px;color:#475569;line-height:1.6;">
+          If the button does not work, copy and open this link:<br>
+          <a href="${escapeHtml(verifyUrl)}" style="color:#0D9488;text-decoration:none;word-break:break-all;">${escapeHtml(verifyUrl)}</a>
+        </p>
+        <hr style="border:none;border-top:1px solid #E2E8F0;margin:0 0 18px;">
+        <p style="margin:0;font-size:12px;color:#64748B;line-height:1.7;">
+          Decide does not sell phones directly. We help you compare Nigerian phone prices before you pay elsewhere.
+        </p>
+      </td>
+    </tr>
+    <tr>
+      <td style="padding:14px 4px 0 4px;text-align:center;">
+        <p style="margin:0;font-size:11px;color:#94A3B8;">Decide - Nigeria's phone buying intelligence</p>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>
+  `.trim()
+}
+
+const buildEmailVerificationText = (name: string, token: string): string => {
+  const verifyUrl = getEmailVerificationUrl(token)
+  const firstName = name.split(' ')[0] || 'there'
+
+  return `
+Email Verification - Decide
+
+Hi ${firstName},
+
+Thanks for creating a Decide account. Verify this email before signing in:
+
+${verifyUrl}
+
+This verification link expires in 24 hours.
+
+If you did not create this account, you can safely ignore this email.
+
+- Decide - Nigeria's phone buying intelligence
+  `.trim()
+}
+
 export const emailService = {
   getReceivedEmailContent: async (emailId: string) => {
     const { data, error } = await resend.emails.receiving.get(emailId)
@@ -372,6 +460,28 @@ export const emailService = {
 
     if (error) {
       throw new Error(`Resend failed to send password reset to ${to}: ${error.message}`)
+    }
+  },
+
+  sendEmailVerification: async ({
+    to,
+    name,
+    token,
+  }: {
+    to: string
+    name: string
+    token: string
+  }): Promise<void> => {
+    const { error } = await resend.emails.send({
+      from: env.EMAIL_FROM,
+      to,
+      subject: 'Verify your Decide email',
+      html: buildEmailVerificationHtml(name, token),
+      text: buildEmailVerificationText(name, token),
+    })
+
+    if (error) {
+      throw new Error(`Resend failed to send verification email to ${to}: ${error.message}`)
     }
   },
 

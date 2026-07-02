@@ -28,6 +28,20 @@ export const forgotPasswordSchema = z.object({
     .trim(),
 })
 
+export const resendVerificationSchema = z.object({
+  email: z
+    .string({ required_error: 'Email is required' })
+    .email('A valid email address is required')
+    .toLowerCase()
+    .trim(),
+})
+
+export const verifyEmailSchema = z.object({
+  token: z
+    .string({ required_error: 'Token is required' })
+    .min(1, 'Token is required'),
+})
+
 export const loginSchema = z.object({
   email: z
     .string({ required_error: 'Email is required' })
@@ -101,6 +115,8 @@ export const deleteAccountSchema = z.object({
 export type RegisterInput       = z.infer<typeof registerSchema>
 export type LoginInput          = z.infer<typeof loginSchema>
 export type ForgotPasswordInput = z.infer<typeof forgotPasswordSchema>
+export type ResendVerificationInput = z.infer<typeof resendVerificationSchema>
+export type VerifyEmailInput    = z.infer<typeof verifyEmailSchema>
 export type ResetPasswordInput  = z.infer<typeof resetPasswordSchema>
 export type MobileRefreshInput  = z.infer<typeof mobileRefreshSchema>
 export type GoogleAuthInput     = z.infer<typeof googleAuthSchema>

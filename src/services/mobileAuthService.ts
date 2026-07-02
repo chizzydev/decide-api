@@ -23,6 +23,7 @@ import {
   auditLogger,
   type AuditRequestContext,
 } from '../utils/auditLogger'
+import { authService } from './authService'
 import { authSecurityService } from './authSecurityService'
 
 const ACCESS_TOKEN_PREFIX = 'decide-mobile'
@@ -121,7 +122,7 @@ export const mobileAuthService = {
   register: async (
     input: RegisterInput,
     context: AuthAttemptContext = {}
-  ): Promise<MobileAuthResponse> => {
+  ): Promise<PublicUser> => {
     const existing = await userQueries.findByEmail(input.email)
     if (existing) {
       auditLogger.warn('mobile_auth.register_rejected', {
@@ -132,15 +133,7 @@ export const mobileAuthService = {
       throw new AppError('An account with this email already exists.', 409)
     }
 
-    const passwordHash = await bcrypt.hash(input.password, 12)
-
-    const user = await userQueries.create(
-      input.email,
-      passwordHash,
-      input.display_name ?? null,
-      null,
-      'credentials'
-    )
+    const user = await authService.register(input, context)
 
     auditLogger.info('mobile_auth.registered', {
       ...context,
@@ -149,7 +142,7 @@ export const mobileAuthService = {
       provider: user.provider,
     })
 
-    return buildAuthResponse(user)
+    return user
   },
 
   login: async (
@@ -169,6 +162,17 @@ export const mobileAuthService = {
         reason: 'invalid_credentials',
       })
       throw new AppError('Invalid email or password.', 401)
+    }
+
+    if (user.provider === 'credentials' && !user.email_verified_at) {
+      auditLogger.warn('mobile_auth.login_rejected', {
+        ...context,
+        email,
+        user_id: user.id,
+        provider: user.provider,
+        reason: 'email_not_verified',
+      })
+      throw new AppError('Please verify your email before signing in.', 403)
     }
 
     const isValid = await bcrypt.compare(password, user.password_hash)

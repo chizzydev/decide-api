@@ -13,23 +13,75 @@ import { emailService } from './emailService'
 import { googleIdentityService } from './googleIdentityService'
 
 const SALT_ROUNDS = 12
+const EMAIL_VERIFICATION_TTL_MS = 24 * 60 * 60 * 1000
+
+const createEmailVerificationToken = () => crypto.randomBytes(32).toString('hex')
+
+const createEmailVerificationExpiry = () =>
+  new Date(Date.now() + EMAIL_VERIFICATION_TTL_MS)
+
+const sendVerificationEmail = async (
+  user: PublicUser,
+  token: string,
+  requestContext: AuditRequestContext = {}
+) => {
+  try {
+    await emailService.sendEmailVerification({
+      to: user.email,
+      name: user.display_name ?? user.email,
+      token,
+    })
+  } catch (error) {
+    auditLogger.error('email_verification.email_failed', {
+      ...requestContext,
+      user_id: user.id,
+      email: user.email,
+      provider: user.provider,
+      reason: error instanceof Error ? error.message : 'email_delivery_failed',
+    })
+    throw new AppError(
+      'We created your account, but could not send the verification email right now. Please request a new verification email shortly.',
+      503
+    )
+  }
+
+  auditLogger.info('email_verification.email_sent', {
+    ...requestContext,
+    user_id: user.id,
+    email: user.email,
+    provider: user.provider,
+  })
+}
 
 export const authService = {
-  register: async (input: RegisterInput): Promise<PublicUser> => {
+  register: async (
+    input: RegisterInput,
+    requestContext: AuditRequestContext = {}
+  ): Promise<PublicUser> => {
     const existing = await userQueries.findByEmail(input.email)
     if (existing) {
       throw new AppError('An account with this email already exists.', 409)
     }
 
     const passwordHash = await bcrypt.hash(input.password, SALT_ROUNDS)
+    const verificationToken = createEmailVerificationToken()
+    const verificationExpires = createEmailVerificationExpiry()
 
-    return userQueries.create(
+    const user = await userQueries.create(
       input.email,
       passwordHash,
       input.display_name ?? null,
       null,
-      'credentials'
+      'credentials',
+      {
+        emailVerificationToken: verificationToken,
+        emailVerificationExpires: verificationExpires,
+      }
     )
+
+    await sendVerificationEmail(user, verificationToken, requestContext)
+
+    return user
   },
 
   validateCredentials: async (
@@ -39,10 +91,103 @@ export const authService = {
     const user = await userQueries.findByEmail(email)
     if (!user || !user.password_hash) return null
 
+    if (user.provider === 'credentials' && !user.email_verified_at) {
+      auditLogger.warn('auth.login_rejected', {
+        email,
+        user_id: user.id,
+        provider: user.provider,
+        reason: 'email_not_verified',
+      })
+      throw new AppError('Please verify your email before signing in.', 403)
+    }
+
     const valid = await bcrypt.compare(password, user.password_hash)
     if (!valid) return null
 
     return userQueries.toPublic(user)
+  },
+
+  verifyEmail: async (
+    token: string,
+    requestContext: AuditRequestContext = {}
+  ): Promise<PublicUser> => {
+    const user = await userQueries.findByEmailVerificationToken(token)
+
+    if (!user) {
+      auditLogger.warn('email_verification.rejected', {
+        ...requestContext,
+        reason: 'invalid_or_expired_token',
+      })
+      throw new AppError('This verification link is invalid or has expired.', 400)
+    }
+
+    const verified = await userQueries.verifyEmailByToken(token)
+
+    if (!verified) {
+      auditLogger.warn('email_verification.rejected', {
+        ...requestContext,
+        user_id: user.id,
+        email: user.email,
+        provider: user.provider,
+        reason: 'invalid_or_expired_token',
+      })
+      throw new AppError('This verification link is invalid or has expired.', 400)
+    }
+
+    auditLogger.info('email_verification.completed', {
+      ...requestContext,
+      user_id: verified.id,
+      email: verified.email,
+      provider: verified.provider,
+    })
+
+    return userQueries.toPublic(verified)
+  },
+
+  resendVerification: async (
+    email: string,
+    requestContext: AuditRequestContext = {}
+  ): Promise<void> => {
+    const user = await userQueries.findByEmail(email)
+
+    if (!user || user.provider !== 'credentials' || user.email_verified_at) {
+      auditLogger.info('email_verification.resend_ignored', {
+        ...requestContext,
+        email,
+        reason: !user
+          ? 'email_not_found'
+          : user.provider !== 'credentials'
+            ? 'non_credentials_account'
+            : 'already_verified',
+      })
+      return
+    }
+
+    const verificationToken = createEmailVerificationToken()
+    const verificationExpires = createEmailVerificationExpiry()
+
+    const tokenSaved = await userQueries.setEmailVerificationToken(
+      user.email,
+      verificationToken,
+      verificationExpires
+    )
+
+    if (!tokenSaved) {
+      auditLogger.info('email_verification.resend_ignored', {
+        ...requestContext,
+        user_id: user.id,
+        email: user.email,
+        provider: user.provider,
+        reason: 'token_not_saved',
+      })
+      return
+    }
+
+    await sendVerificationEmail(
+      userQueries.toPublic(user),
+      verificationToken,
+      requestContext
+    )
   },
 
   forgotPassword: async (

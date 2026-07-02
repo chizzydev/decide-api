@@ -14,11 +14,19 @@ import { getAuditRequestContext } from '../utils/auditLogger'
 export const registerMobile = asyncHandler(
   async (req: Request, res: Response, _next: NextFunction): Promise<void> => {
     const input = req.body as RegisterInput
-    const session = await mobileAuthService.register(
+    const user = await mobileAuthService.register(
       input,
       getAuditRequestContext(req)
     )
-    sendSuccess(res, session, 'Mobile account created successfully.', 201)
+    sendSuccess(
+      res,
+      {
+        user,
+        email_verification_required: true,
+      },
+      'Account created. Check your email to verify your account before signing in.',
+      201
+    )
   }
 )
 

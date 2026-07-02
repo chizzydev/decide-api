@@ -12,7 +12,10 @@ vi.mock('../db/queries/userQueries', () => ({
     findByEmail: vi.fn(),
     setResetToken: vi.fn(),
     findByResetToken: vi.fn(),
+    findByEmailVerificationToken: vi.fn(),
     resetPassword: vi.fn(),
+    verifyEmailByToken: vi.fn(),
+    setEmailVerificationToken: vi.fn(),
     updateDisplayName: vi.fn(),
     updatePasswordHashById: vi.fn(),
     findById: vi.fn(),
@@ -31,6 +34,7 @@ vi.mock('../db/queries/mobileAuthSessionQueries', () => ({
 vi.mock('./emailService', () => ({
   emailService: {
     sendPasswordReset: vi.fn(),
+    sendEmailVerification: vi.fn(),
   },
 }))
 
@@ -53,6 +57,9 @@ const makeUser = (overrides: Partial<User> = {}): User => ({
   role: 'user',
   reset_token: null,
   reset_expires: null,
+  email_verified_at: new Date('2026-01-01T00:00:00.000Z'),
+  email_verification_token: null,
+  email_verification_expires: null,
   created_at: new Date('2026-01-01T00:00:00.000Z'),
   ...overrides,
 })

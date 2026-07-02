@@ -45,13 +45,36 @@ export const userQueries = {
     passwordHash: string | null,
     displayName:  string | null,
     avatarUrl:    string | null,
-    provider:     'credentials' | 'google'
+    provider:     'credentials' | 'google',
+    options: {
+      emailVerifiedAt?: Date | null
+      emailVerificationToken?: string | null
+      emailVerificationExpires?: Date | null
+    } = {}
   ): Promise<PublicUser> => {
     const result = await pool.query<User>(
-      `INSERT INTO users (email, password_hash, display_name, avatar_url, provider)
-       VALUES ($1, $2, $3, $4, $5)
+      `INSERT INTO users (
+         email,
+         password_hash,
+         display_name,
+         avatar_url,
+         provider,
+         email_verified_at,
+         email_verification_token,
+         email_verification_expires
+       )
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
        RETURNING *`,
-      [email.toLowerCase().trim(), passwordHash, displayName, avatarUrl, provider]
+      [
+        email.toLowerCase().trim(),
+        passwordHash,
+        displayName,
+        avatarUrl,
+        provider,
+        options.emailVerifiedAt ?? null,
+        options.emailVerificationToken ?? null,
+        options.emailVerificationExpires ?? null,
+      ]
     )
     return toPublic(result.rows[0])
   },
@@ -73,7 +96,10 @@ export const userQueries = {
              display_name = COALESCE($2, display_name),
              avatar_url = COALESCE($3, avatar_url),
              provider = 'google',
-             google_sub = $4
+             google_sub = $4,
+             email_verified_at = COALESCE(email_verified_at, NOW()),
+             email_verification_token = NULL,
+             email_verification_expires = NULL
          WHERE id = $5
          RETURNING *`,
         [normalizedEmail, displayName, avatarUrl, googleSub, existingByGoogleSub.id]
@@ -103,7 +129,10 @@ export const userQueries = {
          SET google_sub = $1,
              display_name = COALESCE($2, display_name),
              avatar_url = COALESCE($3, avatar_url),
-             provider = 'google'
+             provider = 'google',
+             email_verified_at = COALESCE(email_verified_at, NOW()),
+             email_verification_token = NULL,
+             email_verification_expires = NULL
          WHERE id = $4
          RETURNING *`,
         [googleSub, displayName, avatarUrl, existingByEmail.id]
@@ -112,12 +141,62 @@ export const userQueries = {
     }
 
     const result = await pool.query<User>(
-      `INSERT INTO users (email, google_sub, display_name, avatar_url, provider)
-       VALUES ($1, $2, $3, $4, 'google')
+      `INSERT INTO users (
+         email,
+         google_sub,
+         display_name,
+         avatar_url,
+         provider,
+         email_verified_at
+       )
+       VALUES ($1, $2, $3, $4, 'google', NOW())
        RETURNING *`,
       [normalizedEmail, googleSub, displayName, avatarUrl]
     )
     return toPublic(result.rows[0])
+  },
+
+  setEmailVerificationToken: async (
+    email: string,
+    token: string,
+    expires: Date
+  ): Promise<boolean> => {
+    const result = await pool.query(
+      `UPDATE users
+       SET email_verification_token = $1,
+           email_verification_expires = $2
+       WHERE email = $3
+         AND provider = 'credentials'
+         AND email_verified_at IS NULL`,
+      [token, expires, email.toLowerCase().trim()]
+    )
+    return (result.rowCount ?? 0) > 0
+  },
+
+  findByEmailVerificationToken: async (token: string): Promise<User | null> => {
+    const result = await pool.query<User>(
+      `SELECT * FROM users
+       WHERE email_verification_token = $1
+         AND email_verification_expires > NOW()
+         AND email_verified_at IS NULL`,
+      [token]
+    )
+    return result.rows[0] ?? null
+  },
+
+  verifyEmailByToken: async (token: string): Promise<User | null> => {
+    const result = await pool.query<User>(
+      `UPDATE users
+       SET email_verified_at = NOW(),
+           email_verification_token = NULL,
+           email_verification_expires = NULL
+       WHERE email_verification_token = $1
+         AND email_verification_expires > NOW()
+         AND email_verified_at IS NULL
+       RETURNING *`,
+      [token]
+    )
+    return result.rows[0] ?? null
   },
 
   setResetToken: async (

@@ -13,16 +13,48 @@ import type {
   DeleteAccountInput,
   ForgotPasswordInput,
   RegisterInput,
+  ResendVerificationInput,
   ResetPasswordInput,
   UpdateProfileInput,
+  VerifyEmailInput,
 } from '../validators/authValidator'
 
 // POST /api/v1/auth/register
 export const register = asyncHandler(
   async (req: Request, res: Response, _next: NextFunction): Promise<void> => {
     const input = req.body as RegisterInput
-    const user  = await authService.register(input)
-    sendSuccess(res, user, 'Account created successfully.', 201)
+    const user  = await authService.register(input, getAuditRequestContext(req))
+    sendSuccess(
+      res,
+      {
+        user,
+        email_verification_required: true,
+      },
+      'Account created. Check your email to verify your account before signing in.',
+      201
+    )
+  }
+)
+
+// POST /api/v1/auth/verify-email
+export const verifyEmail = asyncHandler(
+  async (req: Request, res: Response, _next: NextFunction): Promise<void> => {
+    const { token } = req.body as VerifyEmailInput
+    const user = await authService.verifyEmail(token, getAuditRequestContext(req))
+    sendSuccess(res, user, 'Email verified. You can now sign in.')
+  }
+)
+
+// POST /api/v1/auth/resend-verification
+export const resendVerification = asyncHandler(
+  async (req: Request, res: Response, _next: NextFunction): Promise<void> => {
+    const { email } = req.body as ResendVerificationInput
+    await authService.resendVerification(email, getAuditRequestContext(req))
+    sendSuccess(
+      res,
+      null,
+      'If an unverified Decide password account exists with this email, a verification link has been sent.'
+    )
   }
 )
 
