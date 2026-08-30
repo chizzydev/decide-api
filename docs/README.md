@@ -9,6 +9,7 @@ It exists so backend carry-forward notes and current API truth are visible insid
 ## Read this first
 
 - [current-phase.md](C:/Users/HP/decide-api/docs/current-phase.md)
+- [Database timeouts and support webhook recovery](database-timeouts-and-support-webhook.md)
 
 ## Shared cross-product source of truth
 
@@ -27,4 +28,3 @@ Whenever backend truth changes in a meaningful way:
 
 1. update the relevant local docs in `C:\Users\HP\decide-api\docs`
 2. update the shared cross-product docs in `C:\Users\HP\dm\docs`
-

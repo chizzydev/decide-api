@@ -24,6 +24,7 @@ const envSchema = z.object({
   DATABASE_CONNECT_RETRIES: z.coerce.number().int().positive().default(5),
   DATABASE_CONNECT_RETRY_DELAY_MS: z.coerce.number().int().positive().default(3000),
   DATABASE_POOL_MAX: optionalPositiveIntWithDefault(defaultDatabasePoolMax),
+  DATABASE_PUBLIC_READ_TIMEOUT_MS: optionalPositiveIntWithDefault(8000),
   SCHEDULED_SCRAPING_ENABLED: z.enum(['true', 'false']).default('false'),
   MANUAL_SCRAPING_ENABLED: z
     .enum(['true', 'false'])

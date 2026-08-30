@@ -5,6 +5,7 @@
 
 import { Request, Response, NextFunction } from 'express'
 import { env } from '../config/env'
+import { isDatabaseTimeout } from '../utils/databaseErrors'
 
 interface AppError extends Error {
   statusCode?: number
@@ -16,10 +17,17 @@ export const errorHandler = (
   res: Response,
   _next: NextFunction
 ): void => {
-  const statusCode = err.statusCode ?? 500
+  const databaseTimeout = isDatabaseTimeout(err)
+  const statusCode = databaseTimeout ? 503 : err.statusCode ?? 500
+
+  // Public routes may already have set cache headers before a failure.
+  res.setHeader('Cache-Control', 'no-store')
+  if (databaseTimeout) res.setHeader('Retry-After', '5')
 
   const message =
-    env.NODE_ENV === 'production' && statusCode === 500
+    databaseTimeout
+      ? 'The service is temporarily busy. Please try again shortly.'
+      : env.NODE_ENV === 'production' && statusCode === 500
       ? 'Something went wrong. Please try again.'
       : err.message
 

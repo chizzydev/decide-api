@@ -551,6 +551,7 @@ ${submission.message}
   },
 
   forwardSupportInboxMessage: async ({
+    receivedEmailId,
     forwardTo,
     originalFrom,
     originalTo,
@@ -558,6 +559,7 @@ ${submission.message}
     textBody,
     htmlBody,
   }: {
+    receivedEmailId: string
     forwardTo: string
     originalFrom: string
     originalTo: string
@@ -608,14 +610,17 @@ To: ${originalTo}
 ${textBody || '(No body text)'}
     `.trim()
 
-    const { error } = await resend.emails.send({
-      from: env.EMAIL_FROM,
-      to: forwardTo,
-      subject: supportSubject,
-      html,
-      text,
-      replyTo: originalFrom,
-    })
+    const { error } = await resend.emails.send(
+      {
+        from: env.EMAIL_FROM,
+        to: forwardTo,
+        subject: supportSubject,
+        html,
+        text,
+        replyTo: originalFrom,
+      },
+      { idempotencyKey: `support-forward/${receivedEmailId}` }
+    )
 
     if (error) {
       throw new Error(

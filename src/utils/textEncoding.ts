@@ -35,6 +35,8 @@ export const normalizeMojibake = <T>(value: T): T => {
     return value.map((item) => normalizeMojibake(item)) as T
   }
 
+  if (value instanceof Date) return value
+
   if (value && typeof value === 'object') {
     return Object.fromEntries(
       Object.entries(value).map(([key, entry]) => [key, normalizeMojibake(entry)])

@@ -1,6 +1,8 @@
 // decide-api/src/db/queries/priceQueries.ts
 
 import pool from '../../config/db'
+import { publicReadConfig } from '../../config/publicRead'
+import { coalesceInFlight } from '../../utils/coalesceInFlight'
 import {
   CurrentPrice,
   MarketStore,
@@ -138,39 +140,43 @@ export const priceQueries = {
 
   // Returns the full price history for a phone on a specific store.
   // Used for the price history graph in Decide Pro.
-  findHistoryByPhoneAndStore: async (
-    phone_id: number,
-    store: MarketStore,
-    days?: number,
-    variant_id?: number | null
-  ): Promise<PriceRecord[]> => {
-    const values: Array<number | string> = [phone_id, store]
-    let paramIndex = 3
-    const clauses: string[] = []
+  findHistoryByPhoneAndStore: coalesceInFlight(
+    (phone_id: number, store: MarketStore, days?: number, variant_id?: number | null) =>
+      JSON.stringify([phone_id, store, days ?? null, variant_id ?? null]),
+    async (
+      phone_id: number,
+      store: MarketStore,
+      days?: number,
+      variant_id?: number | null
+    ): Promise<PriceRecord[]> => {
+      const values: Array<number | string> = [phone_id, store]
+      let paramIndex = 3
+      const clauses: string[] = []
 
-    if (variant_id !== undefined && variant_id !== null) {
-      clauses.push(`AND variant_id = $${paramIndex++}`)
-      values.push(variant_id)
+      if (variant_id !== undefined && variant_id !== null) {
+        clauses.push(`AND variant_id = $${paramIndex++}`)
+        values.push(variant_id)
+      }
+
+      if (days !== undefined) {
+        clauses.push(`AND scraped_at >= NOW() - make_interval(days => $${paramIndex++}::int)`)
+        values.push(days)
+      }
+
+      const result = await pool.query<PriceHistoryRow>(publicReadConfig({
+        text: `SELECT *
+         FROM prices
+         WHERE phone_id = $1
+           AND store = $2
+           AND price_ngn > 0
+           AND is_valid = true
+           ${clauses.join('\n           ')}
+         ORDER BY scraped_at ASC`,
+        values,
+      }))
+      return result.rows
     }
-
-    if (days !== undefined) {
-      clauses.push(`AND scraped_at >= NOW() - make_interval(days => $${paramIndex++}::int)`)
-      values.push(days)
-    }
-
-    const result = await pool.query<PriceHistoryRow>(
-      `SELECT *
-       FROM prices
-       WHERE phone_id = $1
-         AND store = $2
-         AND price_ngn > 0
-         AND is_valid = true
-         ${clauses.join('\n         ')}
-       ORDER BY scraped_at ASC`,
-      values
-    )
-    return result.rows
-  },
+  ),
 
   findPriceDropRadar: async (
     filters: PriceDropRadarFilters

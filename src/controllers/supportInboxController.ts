@@ -50,10 +50,17 @@ export const handleSupportInboxWebhook = async (
   }
 
   const payload = (req.body ?? {}) as ResendInboundPayload
+  if (payload.type !== 'email.received') {
+    sendSuccess(res, { forwarded: false, reason: 'event_not_supported' })
+    return
+  }
+
   const inbound = payload.data ?? {}
-  const receivedEmail = inbound.email_id
-    ? await emailService.getReceivedEmailContent(inbound.email_id)
-    : null
+  if (typeof inbound.email_id !== 'string' || !inbound.email_id.trim()) {
+    throw new AppError('Inbound email payload is missing email_id.', 400)
+  }
+  const receivedEmailId = inbound.email_id.trim()
+  const receivedEmail = await emailService.getReceivedEmailContent(receivedEmailId)
 
   const originalFrom = (receivedEmail?.from ?? inbound.from ?? '').trim()
   const recipients = normalizeToList(receivedEmail?.to ?? inbound.to)
@@ -93,6 +100,7 @@ export const handleSupportInboxWebhook = async (
   }
 
   await emailService.forwardSupportInboxMessage({
+    receivedEmailId,
     forwardTo: env.SUPPORT_INBOX_FORWARD_TO,
     originalFrom,
     originalTo: recipients.join(', '),

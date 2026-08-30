@@ -1,8 +1,10 @@
 // decide-api/src/db/queries/phoneQueries.ts
 
 import pool from '../../config/db'
+import { publicReadConfig } from '../../config/publicRead'
 import { Phone, PhoneWithBrand, PhoneDetail, PhoneFilters } from '../../types'
 import { normalizeMojibake } from '../../utils/textEncoding'
+import { coalesceInFlight } from '../../utils/coalesceInFlight'
 
 const PHONE_PLACEHOLDER_IMAGE = '/images/phones/placeholder.png'
 
@@ -495,27 +497,29 @@ export const phoneQueries = {
     return normalizeMojibake(result.rows[0] ?? null)
   },
 
-  findBySlug: async (slug: string): Promise<PhoneDetail | null> => {
-    const phoneResult = await pool.query<PhoneWithBrand>(
-  `SELECT
-     p.*,
-     p.updated_at,
-     ${EFFECTIVE_IMAGE_SQL} AS image_url,
-     b.name AS brand_name,
-     b.logo_url AS brand_logo_url
-   FROM phones p
-   JOIN brands b ON b.id = p.brand_id
-   WHERE p.slug = $1
-     AND p.is_active = true
-     AND b.is_active = true`,
-  [slug]
-)
+  findBySlug: coalesceInFlight((slug: string) => slug, async (
+    slug: string
+  ): Promise<PhoneDetail | null> => {
+    const phoneResult = await pool.query<PhoneWithBrand>(publicReadConfig({
+      text: `SELECT
+         p.*,
+         p.updated_at,
+         ${EFFECTIVE_IMAGE_SQL} AS image_url,
+         b.name AS brand_name,
+         b.logo_url AS brand_logo_url
+       FROM phones p
+       JOIN brands b ON b.id = p.brand_id
+       WHERE p.slug = $1
+         AND p.is_active = true
+         AND b.is_active = true`,
+      values: [slug],
+    }))
 
     const phone = phoneResult.rows[0]
     if (!phone) return null
 
-    const pricesResult = await pool.query(
-      `SELECT *
+    const pricesResult = await pool.query(publicReadConfig({
+      text: `SELECT *
        FROM (
          ${buildCurrentStoreOffersSql('$1')}
        ) AS current_store_offers
@@ -523,11 +527,11 @@ export const phoneQueries = {
          current_store_offers.in_stock DESC,
          current_store_offers.price_ngn ASC,
          current_store_offers.store ASC`,
-      [phone.id]
-    )
+      values: [phone.id],
+    }))
 
-    const variantsResult = await pool.query(
-      `SELECT
+    const variantsResult = await pool.query(publicReadConfig({
+      text: `SELECT
          pv.id,
          pv.phone_id,
          pv.label,
@@ -565,16 +569,16 @@ export const phoneQueries = {
          pv.storage_gb NULLS LAST,
          pv.ram_gb NULLS LAST,
          pv.id ASC`,
-      [phone.id]
-    )
+      values: [phone.id],
+    }))
 
-    const tagsResult = await pool.query<{ tag: string }>(
-      `SELECT tag
+    const tagsResult = await pool.query<{ tag: string }>(publicReadConfig({
+      text: `SELECT tag
        FROM phone_tags
        WHERE phone_id = $1
        ORDER BY tag ASC`,
-      [phone.id]
-    )
+      values: [phone.id],
+    }))
 
     return normalizeMojibake({
       ...phone,
@@ -582,7 +586,7 @@ export const phoneQueries = {
       variants: variantsResult.rows,
       tags: tagsResult.rows.map((r) => r.tag),
     })
-  },
+  }),
 
   resolvePhoneMatch: async (rawName: string): Promise<PhoneResolutionResult> => {
     const queryNormalized = normalizeResolverInput(rawName)

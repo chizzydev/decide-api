@@ -7,6 +7,17 @@ const pool = new Pool({
   max: env.DATABASE_POOL_MAX,
   idleTimeoutMillis: 30000,
   connectionTimeoutMillis: env.DATABASE_CONNECT_TIMEOUT_MS,
+  keepAlive: true,
+  keepAliveInitialDelayMillis: 10000,
+})
+
+export const getDatabasePoolSnapshot = () => ({
+  max: env.DATABASE_POOL_MAX,
+  total: pool.totalCount,
+  idle: pool.idleCount,
+  waiting: pool.waitingCount,
+  connect_timeout_ms: env.DATABASE_CONNECT_TIMEOUT_MS,
+  public_read_timeout_ms: env.DATABASE_PUBLIC_READ_TIMEOUT_MS,
 })
 
 const sleep = (ms: number) =>

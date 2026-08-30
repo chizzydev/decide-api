@@ -10,6 +10,7 @@ import { corsOptions } from './config/cors'
 import { env } from './config/env'
 import { router } from './routes'
 import { errorHandler } from './middleware/errorHandler'
+import { databaseErrorContext } from './middleware/databaseErrorContext'
 import { notFound } from './middleware/notFound'
 import { requestLogger } from './middleware/requestLogger'
 import { startJobs } from './jobs'
@@ -103,6 +104,7 @@ app.get('/reset-password', (req: Request, res: Response) => {
 
 app.use('/api/v1', router)
 
+app.use(databaseErrorContext)
 setupSentryExpressErrorHandler(app)
 app.use(notFound)
 app.use(errorHandler)
